@@ -1,0 +1,267 @@
+{
+  "DS-PHN-001": {
+    "title": "USB handset host: audio streams, HID buttons, watchdogs",
+    "label": "usb-handset",
+    "design": "phone-client/usb-handset.md",
+    "frs": [
+      "FR-PHN-001",
+      "FR-PHN-002",
+      "FR-PHN-003",
+      "FR-PHN-006"
+    ],
+    "status": "implemented"
+  },
+  "DS-PHN-002": {
+    "title": "Audio pipeline: rate conversion, codecs, jitter buffer, AGC, tones",
+    "label": "audio-pipeline",
+    "design": "phone-client/audio-pipeline.md",
+    "frs": [
+      "FR-CAL-013",
+      "FR-CAL-019",
+      "FR-CAL-020",
+      "FR-CAL-023",
+      "FR-PHN-008",
+      "FR-PHN-011",
+      "FR-PHN-012",
+      "FR-PHN-013"
+    ],
+    "status": "implemented"
+  },
+  "DS-PHN-003": {
+    "title": "SIP user agent: registration, calls, digest auth",
+    "label": "sip-ua",
+    "design": "phone-client/sip-user-agent.md",
+    "frs": [
+      "FR-CAL-005",
+      "FR-CAL-014",
+      "FR-CAL-015",
+      "FR-CAL-018",
+      "FR-CAL-019",
+      "FR-CAL-020",
+      "FR-PHN-016",
+      "FR-PHN-017",
+      "FR-PHN-018",
+      "FR-SEC-008",
+      "FR-SEC-010"
+    ],
+    "status": "implemented"
+  },
+  "DS-PHN-004": {
+    "title": "Call controls: phone button, keypad, LED, redial",
+    "label": "call-controls",
+    "design": "phone-client/call-controls.md",
+    "frs": [
+      "FR-CAL-009",
+      "FR-CAL-010",
+      "FR-CAL-011",
+      "FR-CAL-012",
+      "FR-CAL-014",
+      "FR-CAL-023",
+      "FR-CAL-024",
+      "FR-PHN-004",
+      "FR-PHN-005",
+      "FR-PHN-006",
+      "FR-PHN-007",
+      "FR-PHN-008",
+      "FR-PHN-009",
+      "FR-PHN-010",
+      "FR-PHN-015",
+      "FR-PHN-023"
+    ],
+    "status": "implemented"
+  },
+  "DS-PHN-005": {
+    "title": "Device setup over USB serial: settings, on-device key",
+    "label": "device-setup",
+    "design": "phone-client/device-setup.md",
+    "frs": [
+      "FR-PHN-018",
+      "FR-PHN-019",
+      "FR-PHN-020",
+      "FR-PHN-021",
+      "FR-PHN-022",
+      "FR-SEC-018",
+      "FR-SEC-019"
+    ],
+    "status": "partial"
+  },
+  "DS-CAL-001": {
+    "title": "Asterisk dialplan: routing, allow-lists, speed dial, hotline",
+    "label": "dialplan",
+    "design": "backend/asterisk.md",
+    "frs": [
+      "FR-CAL-001",
+      "FR-CAL-002",
+      "FR-CAL-003",
+      "FR-CAL-004",
+      "FR-CAL-006",
+      "FR-CAL-007",
+      "FR-CAL-008",
+      "FR-CAL-009",
+      "FR-CAL-016",
+      "FR-CAL-021",
+      "FR-CAL-022",
+      "FR-MGT-008"
+    ],
+    "status": "partial"
+  },
+  "DS-SEC-001": {
+    "title": "Asterisk SIP access: transports, accounts, exposure, provisioning",
+    "label": "sip-access",
+    "design": "backend/asterisk.md",
+    "frs": [
+      "FR-SEC-001",
+      "FR-SEC-002",
+      "FR-SEC-005",
+      "FR-SEC-006",
+      "FR-SEC-012"
+    ],
+    "status": "implemented"
+  },
+  "DS-SEC-002": {
+    "title": "Internet-facing front door: mutual TLS, PKI, SRTP",
+    "label": "tls-front-door",
+    "design": "backend/tls-and-srtp.md",
+    "frs": [
+      "FR-SEC-004",
+      "FR-SEC-007",
+      "FR-SEC-008",
+      "FR-SEC-009",
+      "FR-SEC-010",
+      "FR-SEC-011",
+      "FR-SEC-013",
+      "FR-SEC-019"
+    ],
+    "status": "specified"
+  },
+  "DS-SEC-003": {
+    "title": "Account data protection: email lookup hash, household name key",
+    "label": "account-data-protection",
+    "design": "backend/account-data-protection.md",
+    "frs": [
+      "FR-MGT-016",
+      "FR-MGT-018",
+      "FR-MGT-019",
+      "FR-MGT-020",
+      "FR-MGT-021",
+      "FR-MGT-022",
+      "FR-SEC-015",
+      "FR-SEC-016",
+      "FR-SEC-017"
+    ],
+    "status": "specified"
+  },
+  "DS-MGT-001": {
+    "title": "Management API (Rust)",
+    "label": "management-api",
+    "design": "backend/management-api.md",
+    "frs": [
+      "FR-CAL-016",
+      "FR-CAL-017",
+      "FR-MGT-001",
+      "FR-MGT-002",
+      "FR-MGT-003",
+      "FR-MGT-004",
+      "FR-MGT-005",
+      "FR-MGT-006",
+      "FR-MGT-007",
+      "FR-MGT-009",
+      "FR-MGT-010",
+      "FR-MGT-011",
+      "FR-MGT-012",
+      "FR-MGT-013",
+      "FR-MGT-014",
+      "FR-MGT-015",
+      "FR-MGT-017",
+      "FR-MGT-018",
+      "FR-MGT-019",
+      "FR-MGT-021",
+      "FR-MGT-022",
+      "FR-MGT-023",
+      "FR-MGT-024",
+      "FR-MGT-025",
+      "FR-MGT-026",
+      "FR-SEC-001",
+      "FR-SEC-003",
+      "FR-SEC-004",
+      "FR-SEC-012",
+      "FR-SEC-014",
+      "FR-SEC-020"
+    ],
+    "status": "partial"
+  },
+  "DS-MGT-002": {
+    "title": "Data model: app schema and Asterisk realtime tables",
+    "label": "data-model",
+    "design": "database/data-model.md",
+    "frs": [
+      "FR-CAL-002",
+      "FR-CAL-021",
+      "FR-CAL-022",
+      "FR-MGT-002",
+      "FR-MGT-003",
+      "FR-MGT-004",
+      "FR-MGT-005",
+      "FR-MGT-007",
+      "FR-MGT-008",
+      "FR-MGT-009",
+      "FR-MGT-010",
+      "FR-MGT-012",
+      "FR-MGT-013",
+      "FR-MGT-014",
+      "FR-MGT-015",
+      "FR-MGT-017",
+      "FR-MGT-021",
+      "FR-MGT-022",
+      "FR-MGT-023",
+      "FR-MGT-024"
+    ],
+    "status": "partial"
+  },
+  "DS-MGT-003": {
+    "title": "Parent web app (React SPA)",
+    "label": "web-app",
+    "design": "frontend/web-app.md",
+    "frs": [
+      "FR-MGT-001",
+      "FR-MGT-002",
+      "FR-MGT-003",
+      "FR-MGT-004",
+      "FR-MGT-006",
+      "FR-MGT-007",
+      "FR-MGT-009",
+      "FR-MGT-010",
+      "FR-MGT-011",
+      "FR-MGT-012",
+      "FR-MGT-013",
+      "FR-MGT-015",
+      "FR-MGT-016",
+      "FR-MGT-017",
+      "FR-MGT-018",
+      "FR-MGT-019",
+      "FR-MGT-021",
+      "FR-MGT-022",
+      "FR-MGT-023",
+      "FR-MGT-024",
+      "FR-MGT-025",
+      "FR-MGT-026",
+      "FR-PHN-019",
+      "FR-SEC-014",
+      "FR-SEC-018"
+    ],
+    "status": "partial"
+  },
+  "DS-OPS-001": {
+    "title": "Backups, rebuild and monitoring",
+    "label": "operations",
+    "design": "backend/operations.md",
+    "frs": [
+      "FR-OPS-001",
+      "FR-OPS-002",
+      "FR-OPS-003",
+      "FR-OPS-004",
+      "FR-OPS-005"
+    ],
+    "status": "specified"
+  }
+}

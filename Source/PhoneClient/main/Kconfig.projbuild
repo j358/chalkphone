@@ -1,0 +1,44 @@
+menu "ChalkPhone"
+
+    config CHALKPHONE_SIP_SERVER
+        string "SIP server address"
+        default ""
+        help
+            The ChalkPhone Asterisk server: an IP address or hostname. No default, so a deployment's
+            address never lands in the repo; the build fails until it is set here (kept in sdkconfig, gitignored).
+
+    config CHALKPHONE_SIP_PORT
+        int "SIP server port"
+        default 5060
+
+    config CHALKPHONE_SIP_LOCAL_PORT
+        int "Local SIP port"
+        default 5060
+
+    config CHALKPHONE_RTP_PORT
+        int "Local RTP port for call audio"
+        default 4000
+
+    config CHALKPHONE_SIP_EXPIRES
+        int "Registration lifetime requested (seconds)"
+        default 300
+        help
+            The phone re-registers at about 80% of what the server grants.
+
+    config CHALKPHONE_SIP_TRACE
+        bool "Log every SIP message"
+        default y
+
+    config CHALKPHONE_WIFI_TX_DBM
+        int "Maximum Wi-Fi transmit power (dBm)"
+        range 2 20
+        default 8
+        help
+            Wi-Fi transmit bursts couple into the handset mic as a growl; lower power is quieter.
+            8 dBm measured ~9 dB less noise than the default 20. Raise it if the signal is weak.
+
+    config CHALKPHONE_LED_GPIO
+        int "On-board WS2812 RGB LED GPIO"
+        default 48
+
+endmenu

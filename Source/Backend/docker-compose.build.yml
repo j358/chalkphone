@@ -1,0 +1,18 @@
+# Local builds instead of registry images, from a repo checkout (the web image needs all of Source/):
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml build
+# Set IMAGE_REPO=local (any name but the registry's) in .env first: a build tagged ghcr.io/... would shadow the
+# registry image of the same tag on this machine until the next `docker compose pull`.
+services:
+  dbmigrate:
+    build:
+      context: ./Asterisk
+      target: dbmigrate
+  asterisk:
+    build:
+      context: ./Asterisk
+      target: asterisk
+  web:
+    build:
+      context: ..
+      dockerfile: Backend/Api/Dockerfile
+      target: web

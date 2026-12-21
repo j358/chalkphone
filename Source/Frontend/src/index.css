@@ -1,0 +1,84 @@
+/* ChalkPhone look: "Plain, more structure" (web-app.md §3). shadcn/ui token names, so its components fit. */
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
+
+:root {
+  --background: #f4f4f5;      /* page */
+  --foreground: #09090b;      /* text */
+  --card: #ffffff;            /* panels */
+  --card-foreground: #09090b;
+  --strip: #fafafa;           /* panel title and footer strips */
+  --muted-foreground: #52525b;/* secondary text: 7.7:1 on white */
+  --secondary-foreground: #3f3f46;
+  --border-strong: #a1a1aa;   /* panel outlines */
+  --border: #d4d4d8;          /* strips, table heads */
+  --hairline: #e4e4e7;        /* row lines */
+  --input: #71717a;           /* control outlines: 4.8:1, meets the 3:1 for UI */
+  --chrome: #18181b;          /* top bar */
+  --chrome-foreground: #fafafa;
+  --primary: #1d4ed8;         /* actions and links: 6.7:1 on white */
+  --primary-hover: #1e40af;
+  --primary-foreground: #ffffff;
+  --primary-soft: #eff6ff;
+  --ok: #14532d;
+  --ok-soft: #dcfce7;
+  --warn: #78350f;
+  --warn-soft: #fef3c7;
+  --admin: #f59e0b;
+  --destructive: #dc2626;
+  --destructive-strong: #991b1b;
+  --destructive-soft: #fef2f2;
+  --ring: #1d4ed8;
+  --radius: 8px;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-strip: var(--strip);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-border-strong: var(--border-strong);
+  --color-border: var(--border);
+  --color-hairline: var(--hairline);
+  --color-input: var(--input);
+  --color-chrome: var(--chrome);
+  --color-chrome-foreground: var(--chrome-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-admin: var(--admin);
+  --color-destructive: var(--destructive);
+  --color-destructive-strong: var(--destructive-strong);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-ring: var(--ring);
+  --radius-md: 6px;
+  --radius-lg: var(--radius);
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  a { color: var(--primary); }
+  a:hover { color: var(--primary-hover); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
+}

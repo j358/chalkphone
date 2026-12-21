@@ -1,0 +1,473 @@
+/*
+ * ChalkPhone firmware.
+ *
+ * F1: Wi-Fi + SIP registration. F2: incoming calls with G.722 / G.711 audio.
+ * Redial: a long press when idle calls back the last party (incoming or outgoing).
+ *
+ * Phone button (or the board's BOOT button), and the keypad's * and #:
+ *   ringing             press: answer
+ *   in a call / calling press: hang up
+ *   idle, digits typed  press: dial them (one digit is a speed dial; the server decides what they mean)
+ *   idle                hold the phone button 1 s: call back the last caller (busy tone if nobody yet)
+ *   After any of these, presses are ignored for 0.75 s (no accidental answer-then-hang-up).
+ * Keypad digits, when idle: typed into the number (each plays its tone; forgotten after 30 s).
+ * + / -: earpiece volume. While ringing, they also set the ring to that volume until the ringing stops.
+ *
+ * LED:
+ *   dim red         no Wi-Fi
+ *   amber           Wi-Fi up, registering
+ *   green           registered with the server
+ *   magenta         server refused the registration (check the SIP account)
+ *   white, blinking no settings: waiting for setup over USB serial (setup.h)
+ *   flashing blue   incoming call (the ring also plays in the earpiece)
+ *   flashing cyan   calling out
+ *   blue            in a call
+ */
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/timers.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "sdkconfig.h"
+#include "audio.h"
+#include "buttons.h"
+#include "keypad.h"
+#include "led.h"
+#include "setup.h"
+#include "sip.h"
+#include "usb_audio.h"
+#include "wifi.h"
+
+static const char *TAG = "chalkphone";
+
+#if __has_include("secrets.h")
+#include "secrets.h"            // stage 1 and test handsets: settings compiled in, used until a phone is set up
+#define HAVE_SECRETS 1
+#endif
+
+#define VOLUME_START    80
+#define VOLUME_STEP     5
+#define NVS_NAMESPACE   "kidphone"   // pinned (ADR-010): existing phones keep their redial number under this name
+#define NVS_REDIAL      "redial"
+#define MAX_DIGITS      15
+#define DIGITS_FORGET_MS 30000          // typed digits are dropped this long after the last key (kids type slowly)
+#define ACTION_GUARD_MS 750             // after answer / hang up / dial, ignore the next press for this long
+#define WIFI_TX_DBM_MIN 2               // the range Kconfig allows for CONFIG_CHALKPHONE_WIFI_TX_DBM
+#define WIFI_TX_DBM_MAX 20
+#define DEAD_CALL_MS    30000           // a call with no audio from the far end for this long has died
+
+static volatile sip_state_t s_sip = SIP_OFFLINE;
+static volatile call_state_t s_call = CALL_IDLE;
+static call_state_t s_call_at_press = CALL_IDLE;    // state when the phone button went down
+static int s_volume = VOLUME_START;
+static TimerHandle_t s_flash;
+static led_color_t s_flash_color;
+static char s_redial[32];                           // last party's extension (persisted in NVS)
+static char s_digits[MAX_DIGITS + 1];               // number being typed on the keypad
+static int64_t s_digit_at_ms;
+static bool s_press_dialled;                        // this phone-button press dialled the typed digits
+static bool s_early_media;                          // the server played its own tones for this outgoing call
+static bool s_hung_up_here;                         // the kid ended the active call: no call-ended tone
+static TimerHandle_t s_dead_check;                  // in a call: once a second, has the far end gone quiet?
+static int64_t s_action_at_ms = -ACTION_GUARD_MS;   // when the last answer / hang up / dial happened
+static bool s_needs_setup;                          // no settings: no Wi-Fi or SIP, so no calls
+static phone_settings_t s_settings;                 // Wi-Fi and SIP keep pointers into it
+static SemaphoreHandle_t s_ui;                      // the buttons and keypad tasks both act on the state above
+
+static bool flashing(call_state_t st)
+{
+    return st == CALL_RINGING || st == CALL_CALLING || st == CALL_RINGBACK;
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-PHN-015] (LED colour per state)
+static void show_status(void)
+{
+    if (s_call == CALL_ACTIVE) {
+        led_set(LED_IN_CALL);
+    } else if (flashing(s_call)) {
+        return;     // the flash timer owns the LED
+    } else {
+        switch (s_sip) {
+        case SIP_OFFLINE:     led_set(LED_NO_WIFI); break;
+        case SIP_REGISTERING: led_set(LED_REGISTERING); break;
+        case SIP_REGISTERED:  led_set(LED_REGISTERED); break;
+        case SIP_FAILED:      led_set(LED_SIP_FAILED); break;
+        }
+    }
+}
+
+static void flash_cb(TimerHandle_t t)
+{
+    static bool on;
+    if (!flashing(s_call)) {
+        return;     // a tick that raced the timer being stopped
+    }
+    on = !on;
+    led_set(on ? s_flash_color : LED_OFF);
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-CAL-011] (redial target kept in NVS)
+static void save_redial(const char *ext)
+{
+    if (!ext || !ext[0] || strcmp(ext, s_redial) == 0) {
+        return;
+    }
+    strlcpy(s_redial, ext, sizeof(s_redial));
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, NVS_REDIAL, s_redial);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void load_redial(void)
+{
+    nvs_handle_t h;
+    size_t n = sizeof(s_redial);
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, NVS_REDIAL, s_redial, &n) != ESP_OK) {
+            s_redial[0] = '\0';
+        }
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "Redial: %s", s_redial[0] ? s_redial : "(nobody yet)");
+}
+
+static void on_wifi(bool up, const char *ip)
+{
+    if (up) {
+        sip_network_up(ip);
+    } else {
+        sip_network_down();
+    }
+}
+
+static void on_sip(sip_state_t st)
+{
+    s_sip = st;
+    show_status();
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-CAL-014, FR-CAL-023] (busy tone when an outgoing call fails; call-ended pips)
+static void on_call(const sip_call_info_t *c)
+{
+    const call_state_t was = s_call;
+    if (s_call == CALL_RINGING && c->state != CALL_RINGING) {
+        usb_audio_set_volume(s_volume);     // back from the ring's full volume
+    }
+    s_call = c->state;
+    switch (c->state) {
+    case CALL_RINGING:
+        ESP_LOGI(TAG, "Ringing: %s. Press the phone button to answer.", c->name);
+        save_redial(c->ext);
+        usb_audio_set_volume(100);          // there's no ringer: the earpiece rings, building up to as loud as it goes
+        audio_ring();
+        s_flash_color = LED_IN_CALL;
+        xTimerStart(s_flash, 0);
+        break;
+    case CALL_CALLING:
+        save_redial(c->ext);
+        s_early_media = false;
+        audio_idle();
+        s_flash_color = LED_CALLING;
+        xTimerStart(s_flash, 0);
+        break;
+    case CALL_RINGBACK:
+        if (c->media) {
+            // Early media: the network plays its own tones.
+            s_early_media = true;
+            audio_media_t m = { .port = c->media->port, .pt = c->media->pt };
+            strlcpy(m.ip, c->media->ip, sizeof(m.ip));
+            audio_call(&m);
+        } else {
+            audio_ringback();
+        }
+        break;
+    case CALL_ACTIVE: {
+        xTimerStop(s_flash, 0);
+        if (was != CALL_ACTIVE) {
+            s_hung_up_here = false;
+        }
+        xTimerStart(s_dead_check, 0);
+        audio_media_t m = { .port = c->media->port, .pt = c->media->pt };
+        strlcpy(m.ip, c->media->ip, sizeof(m.ip));
+        audio_call(&m);
+        break;
+    }
+    case CALL_IDLE:
+        xTimerStop(s_flash, 0);
+        xTimerStop(s_dead_check, 0);
+        if (was == CALL_ACTIVE && !s_hung_up_here) {
+            // The other side hung up, the network went, or the call died: tell the kid, who has no hook switch.
+            ESP_LOGI(TAG, "Call with %s ended by the other side", c->ext);
+            audio_ended();
+        } else if (c->status >= 300 && c->status != 487 && !s_early_media) {
+            ESP_LOGI(TAG, "Call to %s didn't connect (%d)", c->ext, c->status);
+            audio_busy();
+        } else if (c->status >= 300 && c->status != 487) {
+            // The server already played its tone (busy, rejection or the emergency tone) as early media.
+            ESP_LOGI(TAG, "Call to %s didn't connect (%d); the server's tone has played", c->ext, c->status);
+            audio_idle();
+        } else {
+            audio_idle();
+        }
+        break;
+    }
+    show_status();
+}
+
+/*
+ * Once a second during a call: no RTP from the far end for DEAD_CALL_MS means it lost power or its
+ * network, and no BYE will ever come. Hang up (the BYE also frees the server's side); s_hung_up_here
+ * stays false, so on_call plays the call-ended tone as for any other end the kid didn't choose.
+ */
+// Verifies: DS-PHN-004 (call-controls) [FR-CAL-024] (dead call ends after 30 s without audio)
+static void dead_check_cb(TimerHandle_t t)
+{
+    uint32_t quiet = audio_rx_quiet_ms();
+    if (s_call == CALL_ACTIVE && quiet >= DEAD_CALL_MS) {
+        ESP_LOGW(TAG, "No audio from the other side for %lu s: ending the call", (unsigned long)(quiet / 1000));
+        xTimerStop(t, 0);
+        sip_hangup();
+    }
+}
+
+static int64_t now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+/*
+ * The phone button's short press; * and # on the keypad do the same. A press within ACTION_GUARD_MS
+ * of the last answer / hang up / dial is ignored, so a double tap (or a bounce) can't answer and then
+ * hang up straight away, or hang up and redial.
+ */
+// Verifies: DS-PHN-004 (call-controls) [FR-PHN-004, FR-PHN-023] (answer / hang up / dial typed digits; 0.75 s guard)
+static void phone_action(void)
+{
+    if (s_needs_setup) {
+        return;                                 // SIP isn't running
+    }
+    if (now_ms() - s_action_at_ms < ACTION_GUARD_MS) {
+        ESP_LOGI(TAG, "Press ignored: too soon after the last one");
+        return;
+    }
+    if (s_digits[0] && now_ms() - s_digit_at_ms > DIGITS_FORGET_MS) {
+        s_digits[0] = '\0';
+    }
+    if (s_call == CALL_RINGING) {
+        sip_answer();
+    } else if (s_call != CALL_IDLE) {
+        s_hung_up_here = true;
+        sip_hangup();
+    } else if (s_digits[0]) {
+        ESP_LOGI(TAG, "Dial %s", s_digits);
+        sip_dial(s_digits);
+        s_press_dialled = true;
+    } else {
+        return;                                 // nothing happened: no guard
+    }
+    s_action_at_ms = now_ms();
+    s_digits[0] = '\0';
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-PHN-005, FR-PHN-008, FR-PHN-009, FR-PHN-010] (* and #, typed number, 30 s forget, ignored in calls)
+static void on_key(char key)
+{
+    xSemaphoreTake(s_ui, portMAX_DELAY);
+    if (key == '*' || key == '#') {
+        if (s_call == CALL_IDLE) {
+            audio_key_tone(key);
+        }
+        phone_action();
+    } else if (s_call == CALL_IDLE) {
+        // Digits do nothing during a call (no DTMF yet) or while ringing.
+        int n = strlen(s_digits);
+        if (n && now_ms() - s_digit_at_ms > DIGITS_FORGET_MS) {
+            n = 0;
+        }
+        if (n < MAX_DIGITS) {
+            s_digits[n++] = key;
+            s_digits[n] = '\0';
+        }
+        s_digit_at_ms = now_ms();
+        audio_key_tone(key);
+        ESP_LOGI(TAG, "Number: %s", s_digits);
+    }
+    xSemaphoreGive(s_ui);
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-CAL-010, FR-CAL-012, FR-PHN-006] (long-press redial, busy if none, volume steps)
+static void on_button(button_t b)
+{
+    static const char *names[] = { "phone", "+", "-", "phone (long)" };
+    ESP_LOGI(TAG, "Button %s (call state %d)", names[b], s_call);
+    xSemaphoreTake(s_ui, portMAX_DELAY);
+    switch (b) {
+    case BTN_PHONE:
+        s_call_at_press = s_call;
+        s_press_dialled = false;
+        phone_action();
+        break;
+    case BTN_PHONE_LONG:
+        if (s_needs_setup) {
+            break;
+        }
+        // Only a press that started while idle and didn't dial typed digits: holding the button to
+        // hang up, or past a quick failed call, mustn't redial.
+        if (s_call_at_press != CALL_IDLE || s_call != CALL_IDLE || s_press_dialled) {
+            break;
+        }
+        if (s_redial[0]) {
+            ESP_LOGI(TAG, "Redial %s", s_redial);
+            sip_dial(s_redial);
+            s_action_at_ms = now_ms();
+        } else {
+            ESP_LOGI(TAG, "Redial: nobody to call back yet");
+            audio_busy();
+        }
+        break;
+    case BTN_VOL_UP:
+    case BTN_VOL_DOWN:
+        s_volume += b == BTN_VOL_UP ? VOLUME_STEP : -VOLUME_STEP;
+        s_volume = s_volume < 0 ? 0 : (s_volume > 100 ? 100 : s_volume);
+        usb_audio_set_volume(s_volume);
+        ESP_LOGI(TAG, "Earpiece volume %d%%", s_volume);
+        break;
+    }
+    xSemaphoreGive(s_ui);
+}
+
+#ifdef HAVE_SECRETS
+/* Stage 1 fallback, for a phone that hasn't been set up: the board's Wi-Fi MAC picks its SIP account,
+ * Wi-Fi transmit power, keypad wiring and optionally its own server from SIP_ACCOUNTS in secrets.h. A
+ * board that isn't listed uses SIP_USER / SIP_PASSWORD and keypad layout 0. A tx_dbm of 0 means
+ * CONFIG_CHALKPHONE_WIFI_TX_DBM; no server means CONFIG_CHALKPHONE_SIP_SERVER. False when there's no
+ * server either way. */
+typedef struct {
+    uint8_t mac[6];
+    const char *user;
+    const char *password;
+    int tx_dbm;
+    int keypad;
+    const char *server;     // NULL: CONFIG_CHALKPHONE_SIP_SERVER
+} sip_account_t;
+
+static bool settings_from_secrets(phone_settings_t *s)
+{
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_STA));
+    sip_account_t me = { .user = SIP_USER, .password = SIP_PASSWORD };
+#ifdef SIP_ACCOUNTS
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"   // rows may leave out the optional server
+    static const sip_account_t accounts[] = SIP_ACCOUNTS;
+#pragma GCC diagnostic pop
+    for (size_t i = 0; i < sizeof(accounts) / sizeof(accounts[0]); i++) {
+        if (memcmp(accounts[i].mac, mac, sizeof(mac)) == 0) {
+            me = accounts[i];
+        }
+    }
+#endif
+    memset(s, 0, sizeof(*s));
+    strlcpy(s->wifi_ssid, WIFI_SSID, sizeof(s->wifi_ssid));
+    strlcpy(s->wifi_pass, WIFI_PASSWORD, sizeof(s->wifi_pass));
+    strlcpy(s->sip_host, me.server && me.server[0] ? me.server : CONFIG_CHALKPHONE_SIP_SERVER, sizeof(s->sip_host));
+    strlcpy(s->sip_user, me.user, sizeof(s->sip_user));
+    strlcpy(s->sip_pass, me.password, sizeof(s->sip_pass));
+    s->wifi_tx_dbm = me.tx_dbm;
+    s->keypad = me.keypad;
+    ESP_LOGI(TAG, "MAC " MACSTR ": no stored settings, using secrets.h", MAC2STR(mac));
+    return s->sip_host[0] && s->wifi_ssid[0] && s->sip_user[0];
+}
+#endif
+
+/* Waiting for setup: the LED blinks white slowly. */
+static void setup_blink_cb(TimerHandle_t t)
+{
+    static bool on;
+    on = !on;
+    led_set(on ? LED_NEEDS_SETUP : LED_OFF);
+}
+
+static int tx_dbm_of(const phone_settings_t *s)
+{
+    int dbm = s->wifi_tx_dbm ? s->wifi_tx_dbm : CONFIG_CHALKPHONE_WIFI_TX_DBM;
+    if (dbm < WIFI_TX_DBM_MIN || dbm > WIFI_TX_DBM_MAX) {
+        // Out of range would make esp_wifi_set_max_tx_power fail, and ESP_ERROR_CHECK reboot forever.
+        int clamped = dbm < WIFI_TX_DBM_MIN ? WIFI_TX_DBM_MIN : WIFI_TX_DBM_MAX;
+        ESP_LOGW(TAG, "Wi-Fi TX power %d dBm is outside %d-%d; using %d", dbm, WIFI_TX_DBM_MIN, WIFI_TX_DBM_MAX, clamped);
+        dbm = clamped;
+    }
+    return dbm;
+}
+
+void app_main(void)
+{
+    esp_err_t err = nvs_flash_init();      // Wi-Fi keeps calibration data in NVS
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+    setup_start();                          // serial setup works whether or not the phone has settings
+    // The TCP/IP stack must be up before any task opens a socket (sip_start and audio_start do,
+    // immediately), and the SIP event queue must exist before Wi-Fi can report an IP: hence this order.
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+
+    led_init(CONFIG_CHALKPHONE_LED_GPIO);
+    led_set(LED_NO_WIFI);
+    s_ui = xSemaphoreCreateMutex();
+    s_flash = xTimerCreate("call_led", pdMS_TO_TICKS(250), pdTRUE, NULL, flash_cb);
+    s_dead_check = xTimerCreate("dead_call", pdMS_TO_TICKS(1000), pdTRUE, NULL, dead_check_cb);
+    ESP_LOGI(TAG, "ChalkPhone: incoming calls, keypad dialling, redial on a long press");
+    load_redial();
+
+    // Verifies: DS-PHN-005 (device-setup) [FR-PHN-020, FR-PHN-022] (one image; settings, or wait for setup)
+    bool ready = settings_load(&s_settings);
+    const char *from = "setup";
+#ifdef HAVE_SECRETS
+    if (!ready) {
+        ready = settings_from_secrets(&s_settings);
+        from = "secrets.h";
+    }
+#endif
+    s_needs_setup = !ready;
+    const int tx_dbm = tx_dbm_of(&s_settings);
+
+    usb_audio_start(s_volume);
+    buttons_start(on_button, !keypad_uses_gpio(s_settings.keypad, 0));     // GPIO0 is the BOOT button
+    keypad_start(s_settings.keypad, on_key);
+    audio_start(CONFIG_CHALKPHONE_RTP_PORT);
+
+    if (s_needs_setup) {
+        ESP_LOGW(TAG, "No settings: waiting for setup over USB serial (send SETUP; see setup.h)");
+        xTimerStart(xTimerCreate("setup_led", pdMS_TO_TICKS(1000), pdTRUE, NULL, setup_blink_cb), 0);
+        return;
+    }
+    const int port = s_settings.sip_port ? s_settings.sip_port : CONFIG_CHALKPHONE_SIP_PORT;
+    ESP_LOGI(TAG, "Settings from %s: SIP account %s on %s:%d, Wi-Fi TX power %d dBm, keypad layout %d", from,
+             s_settings.sip_user, s_settings.sip_host, port, tx_dbm, s_settings.keypad);
+
+    const sip_config_t sip = {
+        .server = s_settings.sip_host,
+        .server_port = port,
+        .local_port = CONFIG_CHALKPHONE_SIP_LOCAL_PORT,
+        .rtp_port = CONFIG_CHALKPHONE_RTP_PORT,
+        .user = s_settings.sip_user,
+        .password = s_settings.sip_pass,
+        .expires = CONFIG_CHALKPHONE_SIP_EXPIRES,
+        .on_state = on_sip,
+        .on_call = on_call,
+    };
+    sip_start(&sip);
+    wifi_start(s_settings.wifi_ssid, s_settings.wifi_pass, tx_dbm, on_wifi);
+}

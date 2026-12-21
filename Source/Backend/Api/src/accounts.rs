@@ -1,0 +1,317 @@
+//! Phones, contacts, allow-lists, hotlines and speed dials, always scoped to the signed-in parent's household
+//! (management-api §2). Asterisk's realtime rows are written in the same transaction as the app rows; deleting
+//! an account removes them by trigger.
+
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::config::SipArgs;
+use crate::crypto;
+use crate::error::{AppError, AppResult};
+use crate::numbers;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Phone,
+    Contact,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Phone => "phone",
+            Kind::Contact => "contact",
+        }
+    }
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Account {
+    pub number: String,
+    pub kind: String,
+    pub enabled: bool,
+    pub hotline: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+    pub realm: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Grant {
+    pub other: String,
+    pub other_kind: String,
+    pub linked: bool,
+    pub can_call: bool,
+    pub can_receive: bool,
+    /// The other account's side of the pair. Read-only across a link; within the household the web app sets
+    /// both sides of a call direction together.
+    pub their_can_call: bool,
+    pub their_can_receive: bool,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct SpeedDial {
+    pub code: String,
+    pub target: String,
+}
+
+fn check_number(number: &str) -> AppResult<()> {
+    if numbers::is_number(number) { Ok(()) } else { Err(AppError::NotFound) }
+}
+
+/// The account's kind, if it belongs to this household.
+pub(crate) async fn owned_kind(pool: &PgPool, household: Uuid, number: &str) -> AppResult<Kind> {
+    check_number(number)?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT kind FROM app.accounts WHERE number = $1 AND household_id = $2")
+            .bind(number)
+            .bind(household)
+            .fetch_optional(pool)
+            .await?;
+    match row.as_ref().map(|r| r.0.as_str()) {
+        Some("phone") => Ok(Kind::Phone),
+        Some("contact") => Ok(Kind::Contact),
+        _ => Err(AppError::NotFound),
+    }
+}
+
+async fn owned_phone(pool: &PgPool, household: Uuid, number: &str) -> AppResult<()> {
+    match owned_kind(pool, household, number).await? {
+        Kind::Phone => Ok(()),
+        Kind::Contact => Err(AppError::NotFound),
+    }
+}
+
+pub async fn list(pool: &PgPool, household: Uuid, kind: Kind) -> AppResult<Vec<Account>> {
+    Ok(sqlx::query_as(
+        "SELECT number, kind, enabled, hotline FROM app.accounts
+          WHERE household_id = $1 AND kind = $2 ORDER BY created_at",
+    )
+    .bind(household)
+    .bind(kind.as_str())
+    .fetch_all(pool)
+    .await?)
+}
+
+async fn write_realtime(
+    tx: &mut Transaction<'_, Postgres>,
+    number: &str,
+    sip: &SipArgs,
+    password: &str,
+) -> sqlx::Result<()> {
+    // Enum-typed columns take SQL literals, so the Asterisk ENUM type names never appear here.
+    sqlx::query(
+        "INSERT INTO public.ps_aors (id, max_contacts, remove_existing, qualify_frequency) VALUES ($1, 1, 'yes', 30)",
+    )
+    .bind(number)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.ps_auths (id, auth_type, username, realm, md5_cred) VALUES ($1, 'md5', $1, $2, $3)",
+    )
+    .bind(number)
+    .bind(&sip.sip_realm)
+    .bind(crypto::md5_cred(number, &sip.sip_realm, password))
+    .execute(&mut **tx)
+    .await?;
+    // Caller ID carries the number only, never a name (FR-MGT-019).
+    sqlx::query(
+        "INSERT INTO public.ps_endpoints (id, transport, aors, auth, context, disallow, allow, callerid,
+                                          direct_media, rtp_symmetric, force_rport, rewrite_contact)
+         VALUES ($1, $2, $1, $1, 'kidphone', 'all', 'g722,ulaw,alaw', '<' || $1 || '>', 'no', 'yes', 'yes', 'yes')",
+    )
+    .bind(number)
+    .bind(&sip.sip_transport)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Adds a phone or contact with a fresh number. The account has no usable password until credentials are
+/// issued for a device.
+// Verifies: DS-MGT-001 (management-api) [FR-MGT-003, FR-MGT-004, FR-MGT-012] (number assigned; app and realtime rows together)
+pub async fn add(pool: &PgPool, household: Uuid, kind: Kind, sip: &SipArgs) -> AppResult<Account> {
+    let mut tx = pool.begin().await?;
+    let number = numbers::allocate(&mut tx).await?;
+    sqlx::query("INSERT INTO app.accounts (number, household_id, kind) VALUES ($1, $2, $3)")
+        .bind(&number)
+        .bind(household)
+        .bind(kind.as_str())
+        .execute(&mut *tx)
+        .await?;
+    write_realtime(&mut tx, &number, sip, &crypto::sip_password()).await?;
+    tx.commit().await?;
+    Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None })
+}
+
+/// Issues a new SIP password, returned once. The previous device's password stops working.
+// Verifies: DS-MGT-001 (management-api) [FR-SEC-001] (fresh random password; only its md5 digest is stored)
+pub async fn issue_credentials(pool: &PgPool, household: Uuid, number: &str, sip: &SipArgs) -> AppResult<Credentials> {
+    owned_kind(pool, household, number).await?;
+    let password = crypto::sip_password();
+    let n = sqlx::query("UPDATE public.ps_auths SET auth_type = 'md5', realm = $2, md5_cred = $3, password = NULL WHERE id = $1")
+        .bind(number)
+        .bind(&sip.sip_realm)
+        .bind(crypto::md5_cred(number, &sip.sip_realm, &password))
+        .execute(pool)
+        .await?;
+    if n.rows_affected() != 1 {
+        return Err(anyhow::anyhow!("account {number} has no ps_auths row").into());
+    }
+    Ok(Credentials { username: number.into(), password: password.to_string(), realm: sip.sip_realm.clone() })
+}
+
+// Verifies: DS-MGT-001 (management-api) [FR-MGT-005] (removal cascades; realtime rows go by trigger)
+pub async fn remove(pool: &PgPool, household: Uuid, number: &str) -> AppResult<()> {
+    check_number(number)?;
+    let n = sqlx::query("DELETE FROM app.accounts WHERE number = $1 AND household_id = $2")
+        .bind(number)
+        .bind(household)
+        .execute(pool)
+        .await?;
+    if n.rows_affected() == 0 { Err(AppError::NotFound) } else { Ok(()) }
+}
+
+async fn can_call(pool: &PgPool, caller: &str, callee: &str) -> AppResult<bool> {
+    let (ok,): (bool,) =
+        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM app.v_can_call WHERE caller = $1 AND callee = $2)")
+            .bind(caller)
+            .bind(callee)
+            .fetch_one(pool)
+            .await?;
+    Ok(ok)
+}
+
+// Verifies: DS-MGT-001 (management-api) [FR-MGT-009] (hotline must be a party the phone may call)
+pub async fn set_hotline(pool: &PgPool, household: Uuid, phone: &str, target: Option<&str>) -> AppResult<()> {
+    owned_phone(pool, household, phone).await?;
+    if let Some(t) = target
+        && (!numbers::is_number(t) || !can_call(pool, phone, t).await?)
+    {
+        return Err(AppError::conflict("not_callable", "the phone isn't allowed to call that number"));
+    }
+    sqlx::query("UPDATE app.accounts SET hotline = $2 WHERE number = $1")
+        .bind(phone)
+        .bind(target)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Every party this account can see, with both sides of each pair.
+pub async fn grants(pool: &PgPool, household: Uuid, number: &str) -> AppResult<Vec<Grant>> {
+    owned_kind(pool, household, number).await?;
+    Ok(sqlx::query_as(
+        "SELECT p.y AS other, o.kind AS other_kind, o.household_id <> $2 AS linked,
+                coalesce(mine.can_call, false) AS can_call, coalesce(mine.can_receive, false) AS can_receive,
+                coalesce(theirs.can_call, false) AS their_can_call,
+                coalesce(theirs.can_receive, false) AS their_can_receive
+           FROM app.v_pair_visible p
+           JOIN app.accounts o ON o.number = p.y
+           LEFT JOIN app.grants mine   ON mine.owner_number = p.x AND mine.other_number = p.y
+           LEFT JOIN app.grants theirs ON theirs.owner_number = p.y AND theirs.other_number = p.x
+          WHERE p.x = $1
+          ORDER BY linked, o.kind DESC, p.y",
+    )
+    .bind(number)
+    .bind(household)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Sets this household's side of the pair `owner` → `other`.
+// Verifies: DS-MGT-001 (management-api) [FR-MGT-007] (own side only; read at the next call)
+pub async fn set_grant(
+    pool: &PgPool,
+    household: Uuid,
+    owner: &str,
+    other: &str,
+    can_call: bool,
+    can_receive: bool,
+) -> AppResult<()> {
+    owned_kind(pool, household, owner).await?;
+    check_number(other)?;
+    let (visible,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM app.v_pair_visible WHERE x = $1 AND y = $2)")
+        .bind(owner)
+        .bind(other)
+        .fetch_one(pool)
+        .await?;
+    if !visible {
+        return Err(AppError::NotFound);
+    }
+    sqlx::query(
+        "INSERT INTO app.grants (owner_number, other_number, can_call, can_receive) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (owner_number, other_number) DO UPDATE SET can_call = $3, can_receive = $4",
+    )
+    .bind(owner)
+    .bind(other)
+    .bind(can_call)
+    .bind(can_receive)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn speed_dials(pool: &PgPool, household: Uuid, phone: &str) -> AppResult<Vec<SpeedDial>> {
+    owned_phone(pool, household, phone).await?;
+    Ok(sqlx::query_as(
+        "SELECT code, target_number AS target FROM app.speed_dials WHERE phone_number = $1 ORDER BY length(code), code",
+    )
+    .bind(phone)
+    .fetch_all(pool)
+    .await?)
+}
+
+pub const MAX_SPEED_DIALS: i64 = 20;
+
+// Verifies: DS-MGT-001 (management-api) [FR-MGT-010] (1–3 digits, callable target, never an emergency code)
+pub async fn set_speed_dial(pool: &PgPool, household: Uuid, phone: &str, code: &str, target: &str) -> AppResult<()> {
+    owned_phone(pool, household, phone).await?;
+    if !numbers::is_speed_dial_code(code) {
+        return Err(AppError::bad("invalid_code", "speed dials have 1 to 3 digits"));
+    }
+    let (emergency, count, exists): (bool, i64, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM app.emergency_numbers WHERE code = $2),
+                (SELECT count(*) FROM app.speed_dials WHERE phone_number = $1),
+                EXISTS (SELECT 1 FROM app.speed_dials WHERE phone_number = $1 AND code = $2)",
+    )
+    .bind(phone)
+    .bind(code)
+    .fetch_one(pool)
+    .await?;
+    if emergency {
+        return Err(AppError::conflict("emergency_code", "emergency numbers can't be speed dials"));
+    }
+    if !exists && count >= MAX_SPEED_DIALS {
+        return Err(AppError::conflict("too_many", format!("a phone has at most {MAX_SPEED_DIALS} speed dials")));
+    }
+    if !numbers::is_number(target) || !can_call(pool, phone, target).await? {
+        return Err(AppError::conflict("not_callable", "the phone isn't allowed to call that number"));
+    }
+    sqlx::query(
+        "INSERT INTO app.speed_dials (phone_number, code, target_number) VALUES ($1, $2, $3)
+         ON CONFLICT (phone_number, code) DO UPDATE SET target_number = $3",
+    )
+    .bind(phone)
+    .bind(code)
+    .bind(target)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn clear_speed_dial(pool: &PgPool, household: Uuid, phone: &str, code: &str) -> AppResult<()> {
+    owned_phone(pool, household, phone).await?;
+    let n = sqlx::query("DELETE FROM app.speed_dials WHERE phone_number = $1 AND code = $2")
+        .bind(phone)
+        .bind(code)
+        .execute(pool)
+        .await?;
+    if n.rows_affected() == 0 { Err(AppError::NotFound) } else { Ok(()) }
+}

@@ -1,0 +1,1413 @@
+{
+  "FR-CAL-001": {
+    "title": "Service connects calls only between its own registered accounts",
+    "label": "closed-network",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-CAL-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-002": {
+    "title": "No call ever connects a phone with a party outside its allow-list for that direction",
+    "label": "allow-list-invariant",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-CAL-003": {
+    "title": "Party the phone may receive from rings the phone",
+    "label": "incoming-allowed",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database",
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-CAL-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-004": {
+    "title": "Caller the phone may not receive from hears 3 s rejection tone; phone does not ring",
+    "label": "incoming-rejected",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-005": {
+    "title": "Caller can cancel before answer; phone stops ringing within 1 s",
+    "label": "incoming-cancel",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-006": {
+    "title": "Dialled 1-3 digits is a speed dial to the phone's assigned party",
+    "label": "speed-dial",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-007": {
+    "title": "Dialled 4-7 digit number connects, subject to the allow-list",
+    "label": "extension-dial",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-CAL-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-008": {
+    "title": "Unmatched or over-long dialled sequence gets 3 s busy tone then ends",
+    "label": "unmatched-number",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-CAL-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-009": {
+    "title": "Short press with nothing typed while idle calls the hotline",
+    "label": "hotline",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-CAL-010": {
+    "title": "Holding the phone button 1 s when idle calls back the last party",
+    "label": "redial",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-011": {
+    "title": "Redial target survives a power cycle",
+    "label": "redial-persist",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-012": {
+    "title": "Redial with no previous party plays 3 s busy tone",
+    "label": "redial-none",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-013": {
+    "title": "Phone plays NZ ringback while an outgoing call rings",
+    "label": "ringback",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-002"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-014": {
+    "title": "Refused outgoing call plays 3 s busy tone and returns to idle",
+    "label": "outgoing-refused",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003",
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-015": {
+    "title": "Phone can abandon an outgoing call before answer",
+    "label": "outgoing-cancel",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-016": {
+    "title": "Parent-started 'call now' rings the phone, then the contact on answer",
+    "label": "call-now",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Api",
+      "Backend/Asterisk",
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-CAL-017": {
+    "title": "'Call now' needs the phone's can_call to the contact and the contact's can_receive from the phone",
+    "label": "call-now-allow",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-CAL-018": {
+    "title": "Either party ends an established call; other side idle within 2 s",
+    "label": "hangup",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-PHN-003"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-019": {
+    "title": "Calls use G.722 wideband end to end with no transcoding",
+    "label": "g722",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-PHN-002",
+      "DS-PHN-003"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-020": {
+    "title": "Each side also offers G.711 u-law and A-law",
+    "label": "g711-fallback",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-PHN-002",
+      "DS-PHN-003"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-021": {
+    "title": "A call connects only when both sides' allow-lists permit it",
+    "label": "two-sided-consent",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-022": {
+    "title": "Dialled emergency number connects to no one; distinctive 5 s tone",
+    "label": "emergency-number",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-023": {
+    "title": "Call-ended tone, distinct from busy, when the other side ends a call",
+    "label": "call-ended-tone",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-002",
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-CAL-024": {
+    "title": "A call with no audio from the other side for 30 s ends, with the call-ended tone",
+    "label": "dead-call-timeout",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-001": {
+    "title": "Works with a directly plugged USB-C handset, models 0B21 and 0B23",
+    "label": "handset-support",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-002": {
+    "title": "Phone powers the handset from its own USB port",
+    "label": "handset-power",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-003": {
+    "title": "Phone recovers a silent handset mic within 10 s without replugging",
+    "label": "handset-recovery",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-001"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-PHN-004": {
+    "title": "Phone button answers, hangs up, cancels, or dials typed digits",
+    "label": "phone-button",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-005": {
+    "title": "* and # act as a short press of the phone button",
+    "label": "star-hash",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-006": {
+    "title": "+ and - change earpiece volume in 5% steps, 0-100%, starting 80%",
+    "label": "volume",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-001",
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-007": {
+    "title": "Phone has a 3x4 keypad",
+    "label": "keypad",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-008": {
+    "title": "Idle digits build a number of up to 15 digits, each with its DTMF tone",
+    "label": "typed-number",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-002",
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-009": {
+    "title": "Typed digits are forgotten 30 s after the last key",
+    "label": "digit-timeout",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-010": {
+    "title": "Digit keys are ignored while ringing or in a call",
+    "label": "digits-in-call",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-011": {
+    "title": "Incoming call rings in the NZ cadence, building up to full earpiece volume; volume restored after",
+    "label": "ring",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-002"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-012": {
+    "title": "Outgoing speech typical level -20 dBFS +/-6 dB, no clipping, on any supported handset",
+    "label": "speech-level",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-002"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-PHN-013": {
+    "title": "Background in pauses is at least 10 dB below speech",
+    "label": "pause-gate",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-002"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-014": {
+    "title": "Incoming call is audible across a room",
+    "label": "ringer",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-015": {
+    "title": "Status light shows the phone's state",
+    "label": "status-light",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-016": {
+    "title": "Phone reconnects and is ready within 2 min of the network returning",
+    "label": "reconnect",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-017": {
+    "title": "Phone stays ready unattended for at least 24 h",
+    "label": "endurance",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-PHN-018": {
+    "title": "Server address, port and account change without a reflash",
+    "label": "runtime-config",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003",
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-019": {
+    "title": "New phone set up from the web app in a desktop browser over USB, nothing to install",
+    "label": "browser-setup",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient",
+      "Frontend"
+    ],
+    "design": [
+      "DS-PHN-005",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-020": {
+    "title": "One firmware image for all phones; Wi-Fi, server, account, certificate are settings",
+    "label": "one-image",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-021": {
+    "title": "Settings format documented; any serial terminal can set up a phone",
+    "label": "settings-format",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-022": {
+    "title": "Phone without settings shows it on the light and waits for setup",
+    "label": "awaiting-setup",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-PHN-023": {
+    "title": "Presses ignored for 0.75 s after answer, hang up, dial or redial",
+    "label": "press-guard",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-MGT-001": {
+    "title": "Parent signs in with email and password; everything else requires a signed-in parent",
+    "label": "sign-in",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-002": {
+    "title": "Parent can add another parent or guardian login",
+    "label": "add-parent",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-003": {
+    "title": "Parent adds, names, removes phones; number and SIP password assigned",
+    "label": "manage-phones",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-004": {
+    "title": "Parent adds, names, removes contacts; number and SIP password assigned",
+    "label": "manage-contacts",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-005": {
+    "title": "Removed phone or contact stops registering within 5 s and leaves all allow-lists and links",
+    "label": "remove-effect",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-006": {
+    "title": "Contact's softphone is set up by scanning a QR code",
+    "label": "qr-provisioning",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-MGT-007": {
+    "title": "Parent sets can_call and can_receive for their own side of each linked pair",
+    "label": "allow-list-edit",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-008": {
+    "title": "Allow-list changes take effect on the next call with no restart",
+    "label": "allow-list-live",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-MGT-009": {
+    "title": "Parent sets each phone's hotline to a callable party",
+    "label": "hotline-edit",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-010": {
+    "title": "Parent assigns up to 20 speed dials (1-3 digits) per phone; emergency numbers excluded",
+    "label": "speed-dial-edit",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-011": {
+    "title": "Parent can start 'call now' from a phone's page",
+    "label": "call-now-ui",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-012": {
+    "title": "Every phone and contact has a 4-digit (up to 7) server-wide number, never reused",
+    "label": "account-number",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Database",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-013": {
+    "title": "Parent makes a share link offering one account with its allowed directions",
+    "label": "share-link-make",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-014": {
+    "title": "Share link accepted once, by another household, within 7 days",
+    "label": "share-link-once",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-015": {
+    "title": "Accepting links the offered account to a chosen account and sets the acceptor's side",
+    "label": "share-link-accept",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-016": {
+    "title": "Share link can carry a suggested name the server never receives",
+    "label": "share-link-name",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-017": {
+    "title": "Either household can remove a link; calls refused and cross-link dials cleared",
+    "label": "unlink",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-018": {
+    "title": "Reopening an accepted share link restores its suggested name",
+    "label": "share-link-rename",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Frontend",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-019": {
+    "title": "A household's names are shown only to its own signed-in parents",
+    "label": "names-private",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-020": {
+    "title": "Password reset clears the household's names; accounts show numbers, routing unchanged",
+    "label": "reset-clears-names",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-021": {
+    "title": "Forgotten password reset by a single-use 24 h link issued by an admin; no email",
+    "label": "password-reset",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-025": {
+    "title": "Separate admin logins; first made on the command line; every function on CLI and admin pages",
+    "label": "admin-logins",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-022": {
+    "title": "Admin creates a household and first parent; single-use 72 h first-login link or code",
+    "label": "admin-create-household",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-023": {
+    "title": "Admin removes a household; its accounts stop within 5 s and leave all allow-lists and links",
+    "label": "admin-remove-household",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-024": {
+    "title": "Admin removes a parent login, never a household's last one",
+    "label": "admin-remove-parent",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-026": {
+    "title": "Admin sees routing data only, never names or emails",
+    "label": "admin-routing-only",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-001": {
+    "title": "Every SIP account has its own random password of at least 128 bits",
+    "label": "sip-password",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-SEC-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-SEC-002": {
+    "title": "Service rejects every SIP request that doesn't authenticate as a known account",
+    "label": "no-anonymous",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-SEC-003": {
+    "title": "Parent passwords stored only as argon2id hashes",
+    "label": "password-hash",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-004": {
+    "title": "Disabling an account stops it within 5 s regardless of certificate",
+    "label": "account-disable",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-005": {
+    "title": "Database and ARI accept connections only from the server itself",
+    "label": "loopback-only",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-SEC-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-SEC-006": {
+    "title": "LAN-only server: no service answers from outside the LAN, except ADR-015's two",
+    "label": "lan-only",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-SEC-007": {
+    "title": "Internet-facing server: nothing on a home network is made internet-reachable",
+    "label": "nothing-at-home",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-008": {
+    "title": "Internet-facing server: SIP only over TLS 1.2+ with a ChalkPhone CA client certificate",
+    "label": "mutual-tls",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003",
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-009": {
+    "title": "Internet-facing server: no SIP listener on port 5060",
+    "label": "no-5060",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-020": {
+    "title": "Admin pages on their own listener, loopback-only by default",
+    "label": "admin-listener",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-MGT-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-010": {
+    "title": "Internet-facing server: call audio is SRTP-encrypted on every leg",
+    "label": "srtp",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-003",
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-011": {
+    "title": "Server accepts call audio only from the call's negotiated endpoints",
+    "label": "strict-rtp",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-012": {
+    "title": "Provisioning files with passwords: unguessable URL, time-boxed, unlistable",
+    "label": "provisioning-secrets",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-SEC-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-SEC-013": {
+    "title": "The root CA private key is never stored on the server",
+    "label": "ca-key-offline",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-014": {
+    "title": "Only a sign-in email and password are required; all names optional",
+    "label": "minimal-pii",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-015": {
+    "title": "Parent email stored only as a keyed hash; key not in the database",
+    "label": "email-hash",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-016": {
+    "title": "A database copy reveals no household names",
+    "label": "names-encrypted",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-017": {
+    "title": "Names readable by the service only during a parent's session",
+    "label": "names-session-key",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-018": {
+    "title": "Phone's Wi-Fi password never reaches the server",
+    "label": "wifi-local",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Frontend",
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-MGT-003",
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-SEC-019": {
+    "title": "Phone's TLS private key generated on the phone, never leaves it",
+    "label": "device-key",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-PHN-005",
+      "DS-SEC-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-001": {
+    "title": "Nightly database backup, at least 14 kept",
+    "label": "nightly-backup",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Database"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-002": {
+    "title": "A backup has been restored and calls work against it",
+    "label": "restore-tested",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Database"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-003": {
+    "title": "Internet-facing server: one script builds it from a bare Debian image",
+    "label": "cloud-init",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-004": {
+    "title": "Moving the server needs no reflash and no device change beyond DNS",
+    "label": "host-move",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-005": {
+    "title": "Internet-facing server: operator alerted within 15 min when a phone drops registration",
+    "label": "registration-alert",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  }
+}

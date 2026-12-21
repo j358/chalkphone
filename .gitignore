@@ -1,0 +1,34 @@
+# ESP-IDF (PhoneClient and Tools/spikes)
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+
+# Secrets: never commit
+secrets.h
+.env
+provisioning/
+
+# Rust / Node
+target/
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Milestones, status and deployment details: local only (the repo may go public)
+Plans/
+
+# ChalkPhone PKI output (scripts/pki.sh): keys and certificates, never commit
+Source/Backend/tls/
+pki/

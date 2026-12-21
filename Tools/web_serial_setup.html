@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChalkPhone Serial Bench</title>
+<!--
+  Bench page for the phone's serial setup protocol (Specifications/Design/phone-client/device-setup.md),
+  over Web Serial. Not the web app's setup page: a reference and a test of the browser side.
+  Serve from localhost (Web Serial needs a secure context):  python -m http.server 8000 --bind 127.0.0.1
+  then open http://localhost:8000/web_serial_setup.html in Chrome or Edge.
+-->
+<style>
+  :root { --bg: #f6f6f4; --fg: #1d1d1b; --muted: #6b6b66; --line: #d9d9d4; --accent: #2457d6; --err: #b3261e; --ok: #1e7b34; --card: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --fg: #ececea; --muted: #a0a09a; --line: #34342f; --accent: #7aa2ff; --err: #ff8a80; --ok: #7bd88f; --card: #1f1f1d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: var(--muted); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { margin-left: auto; color: var(--muted); }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  label code { color: var(--fg); }
+  input { font: inherit; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  .hint { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  pre { margin: 0; max-height: 360px; overflow: auto; font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  .tx { color: var(--accent); } .bad { color: var(--err); }
+</style>
+</head>
+<body>
+<main>
+  <h1>ChalkPhone serial bench</h1>
+  <p class="sub">Talks to a phone's setup protocol over Web Serial. Close anything else using the port first (idf.py monitor, serial_capture.py).</p>
+
+  <section>
+    <div class="row">
+      <button class="primary" id="connect">Connect</button>
+      <button id="show" disabled>Show</button>
+      <button id="abort" disabled>Disconnect</button>
+      <button id="clear" disabled>Clear settings…</button>
+      <span id="status">Not connected</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="grid" id="fields"></div>
+    <p class="hint">Only filled‑in fields are sent; the rest keep the phone's values. Save sends them, then COMMIT, and the phone restarts.</p>
+    <div class="row" style="margin-top:12px"><button class="primary" id="save" disabled>Save to phone</button></div>
+  </section>
+
+  <section><pre id="log"></pre></section>
+</main>
+<script>
+const KEYS = [
+  ['wifi_ssid', 'Wi‑Fi name'], ['wifi_pass', 'Wi‑Fi password', 'password'],
+  ['sip_host', 'Server address'], ['sip_port', 'Server port', 'number'],
+  ['sip_user', 'Phone number (SIP account)'], ['sip_pass', 'SIP password', 'password'],
+  ['wifi_tx_dbm', 'Wi‑Fi TX power, 2–20 dBm', 'number'], ['keypad', 'Keypad layout, 0–2', 'number'],
+];
+const SECRET = new Set(['wifi_pass', 'sip_pass']);
+const $ = (id) => document.getElementById(id);
+const fields = $('fields');
+for (const [key, text, type] of KEYS) {
+  fields.insertAdjacentHTML('beforeend',
+    `<label>${text} <code>${key}</code><input id="f_${key}" type="${type || 'text'}" autocomplete="off"></label>`);
+}
+
+let port, reader, writer, buf = '', waiters = [], lines = [];
+
+function log(text, cls) {
+  const el = document.createElement('div');
+  if (cls) el.className = cls;
+  el.textContent = text;
+  $('log').append(el);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+function status(text, cls) { $('status').textContent = text; $('status').className = cls || ''; }
+function enable(on) { for (const id of ['show', 'abort', 'clear', 'save']) $(id).disabled = !on; $('connect').disabled = on; }
+
+async function readLoop() {
+  const dec = new TextDecoder();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.search(/\r?\n/)) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(buf[i] === '\r' ? i + 2 : i + 1);
+        if (!line) continue;
+        log(line, line.startsWith('ERR') ? 'bad' : '');
+        const w = waiters.shift();      // each line goes to exactly one reader
+        if (w) w(line); else lines.push(line);
+      }
+    }
+  } catch (e) { log('Read stopped: ' + e.message, 'bad'); }
+}
+
+// The next line, or null after ms. A wait that times out takes itself off the list, so it can't swallow
+// a later line (opening the port restarts the board, so the first SETUPs time out during its boot).
+function nextLine(ms) {
+  if (lines.length) return Promise.resolve(lines.shift());
+  return new Promise((resolve) => {
+    const w = (line) => { clearTimeout(t); resolve(line); };
+    const t = setTimeout(() => { waiters = waiters.filter((x) => x !== w); resolve(null); }, Math.max(ms, 0));
+    waiters.push(w);
+  });
+}
+
+async function send(cmd) {
+  const shown = cmd.replace(/^(SET (wifi_pass|sip_pass)) .+/, '$1 ***');
+  log('> ' + shown, 'tx');
+  await writer.write(new TextEncoder().encode(cmd + '\r\n'));
+}
+
+// Send a command, collect lines up to its OK or ERR.
+async function ask(cmd, ms = 3000) {
+  lines = [];
+  await send(cmd);
+  const out = [];
+  while (true) {
+    const l = await nextLine(ms);
+    if (l === null) throw new Error('No reply to ' + cmd.split(' ')[0]);
+    out.push(l);
+    if (l === 'OK' || l.startsWith('ERR')) return out;
+  }
+}
+
+// Opening the port can restart the board (DTR/RTS drive reset and boot mode): keep sending SETUP until it answers.
+async function openSession() {
+  for (let i = 0; i < 15; i++) {
+    lines = [];
+    await send('SETUP');
+    const end = Date.now() + 1000;
+    while (Date.now() < end) {
+      const l = await nextLine(end - Date.now());
+      if (l && l.startsWith('OK chalkphone setup v1')) return l;
+    }
+  }
+  throw new Error('No answer to SETUP');
+}
+
+async function show() {
+  const out = await ask('SHOW');
+  for (const l of out) {
+    const [key, ...rest] = l.split(' ');
+    const input = $('f_' + key);
+    if (!input) continue;
+    const v = decodeURIComponent(rest.join(' '));
+    if (SECRET.has(key)) input.placeholder = v === '*' ? '(set: leave empty to keep)' : '(not set)';
+    else { input.value = ''; input.placeholder = v || '(not set)'; }
+  }
+}
+
+$('connect').onclick = async () => {
+  if (!('serial' in navigator)) { status('This browser has no Web Serial: use Chrome or Edge', 'err'); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    reader = port.readable.getReader();
+    writer = port.writable.getWriter();
+    readLoop();
+    status('Opening a setup session…');
+    const hello = await openSession();
+    status(hello.replace('OK ', ''), 'ok');
+    enable(true);
+    await show();
+  } catch (e) { status(e.message, 'err'); await close(); }
+};
+
+$('show').onclick = () => show().catch((e) => status(e.message, 'err'));
+
+$('save').onclick = async () => {
+  try {
+    let n = 0;
+    for (const [key] of KEYS) {
+      const v = $('f_' + key).value.trim();
+      if (!v) continue;
+      const r = (await ask(`SET ${key} ${encodeURIComponent(v)}`)).at(-1);
+      if (r !== 'OK') { status(`${key}: ${r}`, 'err'); await ask('ABORT'); await openSession(); return; }
+      n++;
+    }
+    const r = (await ask('COMMIT')).at(-1);
+    if (r !== 'OK') { status(r, 'err'); return; }
+    status(`Saved ${n} setting${n === 1 ? '' : 's'}; the phone is restarting`, 'ok');
+    await close();
+  } catch (e) { status(e.message, 'err'); }
+};
+
+$('clear').onclick = async () => {
+  if (!confirm('Erase all of this phone\'s settings? It restarts and waits for setup (or uses secrets.h).')) return;
+  try { const r = (await ask('CLEAR')).at(-1); status(r === 'OK' ? 'Settings erased; the phone is restarting' : r, r === 'OK' ? 'ok' : 'err'); await close(); }
+  catch (e) { status(e.message, 'err'); }
+};
+
+$('abort').onclick = async () => {
+  try { await ask('ABORT'); } catch (e) { /* closing anyway */ }
+  await close();
+  status('Disconnected');
+};
+
+async function close() {
+  enable(false);
+  try { reader && await reader.cancel(); } catch (e) {}
+  try { reader && reader.releaseLock(); } catch (e) {}
+  try { writer && writer.releaseLock(); } catch (e) {}
+  try { port && await port.close(); } catch (e) {}
+  port = reader = writer = null;
+}
+</script>
+</body>
+</html>

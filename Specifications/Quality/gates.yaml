@@ -1,0 +1,48 @@
+# Gate status values:
+#   implemented: wired to a real script; blocks on failure
+#   advisory:    wired to a real script; reports only
+#   planned:     defined but not scripted yet
+#
+# There is no CI yet. "implemented" here means: run locally before committing,
+# and it exits non-zero on failure. Wire into CI (or a pre-commit hook) when there is a remote.
+
+gates:
+  commit:
+    - name: trace --check
+      status: implemented
+      script: python Specifications/Quality/trace.py --check
+    - name: firmware-build
+      status: planned
+      description: idf.py build in Source/PhoneClient (needs ESP-IDF on the runner)
+    - name: firmware-unit-tests
+      status: planned
+      description: host-side tests for sip_msg, digest, g722, g711, agc, jitter, rate_convert
+    - name: api-check
+      status: planned
+      description: cargo fmt --check, cargo clippy, cargo test in Source/Backend/Api
+    - name: frontend-check
+      status: planned
+      description: lint, type-check, unit tests in Source/Frontend
+
+  pr:
+    - name: dialplan-integration-tests
+      status: planned
+      description: compose stack + scripted SIP clients; allowed, refused and unmatched calls
+    - name: agent-review:spec-consistency-audit
+      status: planned
+      prompt: Specifications/Quality/review-prompts/spec-consistency-audit.md
+      condition: only if Specifications/Requirements/**/*.md changed
+    - name: human-approval-for-spec-changes
+      status: planned
+      condition: Specifications/** or AGENTS.md changed
+
+  merge:
+    - name: agent-review:independent-verification
+      status: planned
+      prompt: Specifications/Quality/review-prompts/independent-verification.md
+
+  manual:
+    - name: trace --generate-trace
+      status: implemented
+      script: python Specifications/Quality/trace.py --generate-trace
+      description: regenerate Specifications/TRACE.md after registry or annotation changes

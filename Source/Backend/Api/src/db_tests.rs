@@ -1,0 +1,358 @@
+//! Service tests against a real Postgres. Set TEST_DATABASE_URL to a database where Asterisk's realtime tables
+//! exist (run `dbmigrate`, or Asterisk's alembic scripts, first). Without it these tests pass vacuously and say so.
+//! Each test makes its own households, so they can share one database and run in parallel.
+
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::accounts::{self, Kind};
+use crate::config::SipArgs;
+use crate::error::AppError;
+use crate::session::SessionStore;
+use crate::{admin, auth, crypto, links, names};
+
+const PEPPER: [u8; 32] = [42u8; 32];
+const PW: &str = "test password one";
+
+async fn db() -> Option<PgPool> {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL not set; skipping database test");
+        return None;
+    };
+    let pool = PgPool::connect(&url).await.expect("connect to TEST_DATABASE_URL");
+    crate::MIGRATOR.run(&pool).await.expect("migrations");
+    Some(pool)
+}
+
+fn sip() -> SipArgs {
+    SipArgs { sip_realm: "asterisk".into(), sip_transport: "transport-udp".into(), sip_host: None, sip_port: 5060 }
+}
+
+fn email() -> String {
+    format!("{}@example.org", Uuid::new_v4())
+}
+
+/// A household whose first parent has signed up; returns (household, email).
+async fn household(pool: &PgPool) -> (Uuid, String) {
+    let e = email();
+    let h = admin::add_household(pool, &PEPPER, &e, None).await.unwrap();
+    auth::complete_setup(pool, &SessionStore::default(), &h.code, PW).await.unwrap();
+    (h.household_id, e)
+}
+
+async fn count(pool: &PgPool, sql: &str, arg: &str) -> i64 {
+    sqlx::query_scalar(sql).bind(arg).fetch_one(pool).await.unwrap()
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-022, FR-MGT-001] (first-login link is single use; then sign in)
+#[tokio::test]
+async fn first_login_then_sign_in() {
+    let Some(pool) = db().await else { return };
+    let e = email();
+    let h = admin::add_household(&pool, &PEPPER, &e, None).await.unwrap();
+    assert!(matches!(auth::sign_in(&pool, &PEPPER, &e, PW).await, Err(AppError::BadRequest(..))));
+    assert_eq!(auth::setup_kind(&pool, &h.code).await.unwrap(), "first_login");
+    auth::complete_setup(&pool, &SessionStore::default(), &h.code, PW).await.unwrap();
+    assert!(matches!(auth::complete_setup(&pool, &SessionStore::default(), &h.code, PW).await, Err(AppError::NotFound)));
+    let s = auth::sign_in(&pool, &PEPPER, &e.to_uppercase(), PW).await.unwrap();
+    assert_eq!(s.household_id, h.household_id);
+    assert!(s.hk.is_some());
+    assert!(admin::add_household(&pool, &PEPPER, &e, None).await.is_err(), "email reused");
+}
+
+// Tests: DS-SEC-003 (account-data-protection) [FR-SEC-015, FR-SEC-016] (no plaintext email or name in the parent row)
+#[tokio::test]
+async fn parent_row_holds_no_plaintext() {
+    let Some(pool) = db().await else { return };
+    let (h, e) = household(&pool).await;
+    let row: String = sqlx::query_scalar("SELECT p::text FROM app.parents p WHERE household_id = $1")
+        .bind(h)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!row.to_lowercase().contains(&e[..8]), "email visible: {row}");
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-003, FR-MGT-004, FR-SEC-001] (account gets md5-only realtime rows)
+#[tokio::test]
+async fn add_account_writes_md5_realtime_rows() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let a = accounts::add(&pool, h, Kind::Contact, &sip()).await.unwrap();
+    assert!(crate::numbers::is_number(&a.number) && a.number.len() == 4);
+    let c = accounts::issue_credentials(&pool, h, &a.number, &sip()).await.unwrap();
+    let (auth_type, cred, plain): (String, String, Option<String>) =
+        sqlx::query_as("SELECT auth_type::text, md5_cred, password FROM public.ps_auths WHERE id = $1")
+            .bind(&a.number)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(auth_type, "md5");
+    assert_eq!(cred, crypto::md5_cred(&a.number, "asterisk", &c.password));
+    assert_eq!(plain, None);
+    let callerid: String = sqlx::query_scalar("SELECT callerid FROM public.ps_endpoints WHERE id = $1")
+        .bind(&a.number)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(callerid, format!("<{}>", a.number));
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-007, FR-MGT-009, FR-MGT-010] (grants feed the views; targets must be callable)
+#[tokio::test]
+async fn grants_hotline_and_speed_dials() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap().number;
+    let mum = accounts::add(&pool, h, Kind::Contact, &sip()).await.unwrap().number;
+
+    assert!(accounts::set_hotline(&pool, h, &phone, Some(&mum)).await.is_err(), "not callable yet");
+    accounts::set_grant(&pool, h, &phone, &mum, true, true).await.unwrap();
+    accounts::set_hotline(&pool, h, &phone, Some(&mum)).await.unwrap();
+    accounts::set_speed_dial(&pool, h, &phone, "1", &mum).await.unwrap();
+    assert!(accounts::set_speed_dial(&pool, h, &phone, "112", &mum).await.is_err(), "emergency code");
+    assert!(accounts::set_speed_dial(&pool, h, &mum, "1", &phone).await.is_err(), "contacts have no speed dials");
+
+    let q = "SELECT count(*) FROM app.v_can_call WHERE caller = $1";
+    assert_eq!(count(&pool, q, &phone).await, 1);
+    // The callee's side is separate: mum hasn't allowed receiving from the phone yet.
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.v_can_receive WHERE callee = $1", &mum).await, 0);
+    accounts::set_grant(&pool, h, &mum, &phone, true, true).await.unwrap();
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.v_can_receive WHERE callee = $1", &mum).await, 1);
+
+    // The phone's list carries mum's side too, so the web app can set both sides of a direction.
+    let g = accounts::grants(&pool, h, &phone).await.unwrap();
+    let m = g.iter().find(|g| g.other == mum).unwrap();
+    assert!(!m.linked && m.can_call && m.their_can_receive && m.their_can_call);
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-007, FR-MGT-019] (no reach into another household)
+#[tokio::test]
+async fn households_are_isolated() {
+    let Some(pool) = db().await else { return };
+    let (h1, _) = household(&pool).await;
+    let (h2, _) = household(&pool).await;
+    let a1 = accounts::add(&pool, h1, Kind::Phone, &sip()).await.unwrap().number;
+    let a2 = accounts::add(&pool, h2, Kind::Contact, &sip()).await.unwrap().number;
+    assert!(matches!(accounts::set_grant(&pool, h1, &a1, &a2, true, true).await, Err(AppError::NotFound)), "unlinked");
+    assert!(matches!(accounts::set_grant(&pool, h2, &a1, &a2, true, true).await, Err(AppError::NotFound)), "not owner");
+    assert!(matches!(accounts::issue_credentials(&pool, h2, &a1, &sip()).await, Err(AppError::NotFound)));
+    assert!(matches!(accounts::remove(&pool, h2, &a1).await, Err(AppError::NotFound)));
+    assert!(accounts::grants(&pool, h1, &a1).await.unwrap().iter().all(|g| g.other != a2));
+}
+
+// Tests: DS-MGT-002 (data-model) [FR-MGT-005, FR-MGT-012] (removal drops realtime rows and references; number stays reserved)
+#[tokio::test]
+async fn removing_an_account() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap().number;
+    let mum = accounts::add(&pool, h, Kind::Contact, &sip()).await.unwrap().number;
+    accounts::set_grant(&pool, h, &phone, &mum, true, true).await.unwrap();
+    accounts::set_hotline(&pool, h, &phone, Some(&mum)).await.unwrap();
+    accounts::set_speed_dial(&pool, h, &phone, "2", &mum).await.unwrap();
+    accounts::remove(&pool, h, &mum).await.unwrap();
+    for t in ["ps_endpoints", "ps_auths", "ps_aors"] {
+        assert_eq!(count(&pool, &format!("SELECT count(*) FROM public.{t} WHERE id = $1"), &mum).await, 0, "{t}");
+    }
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.speed_dials WHERE phone_number = $1", &phone).await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.accounts WHERE number = $1 AND hotline IS NULL", &phone).await, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.numbers WHERE number = $1", &mum).await, 1);
+}
+
+// Tests: DS-SEC-003 (account-data-protection) [FR-MGT-020, FR-MGT-021] (reset clears names, keeps routing, ends sessions)
+#[tokio::test]
+async fn reset_clears_names_only() {
+    let Some(pool) = db().await else { return };
+    let (h, e) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap().number;
+    let mum = accounts::add(&pool, h, Kind::Contact, &sip()).await.unwrap().number;
+    accounts::set_grant(&pool, h, &phone, &mum, true, false).await.unwrap();
+    sqlx::query("INSERT INTO app.account_names (household_id, number, name_ct) VALUES ($1, $2, '\\x01')")
+        .bind(h)
+        .bind(&phone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sessions = SessionStore::default();
+    let cookie = sessions.create(Uuid::nil(), h, None);
+
+    let r = admin::reset_parent(&pool, &PEPPER, &e, None).await.unwrap();
+    assert_eq!(auth::setup_kind(&pool, &r.code).await.unwrap(), "reset");
+    auth::complete_setup(&pool, &sessions, &r.code, "test password two").await.unwrap();
+
+    assert!(sessions.get(&cookie).is_none());
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.account_names WHERE number = $1 AND name_ct IS NULL", &phone).await, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.v_can_call WHERE caller = $1", &phone).await, 1);
+    assert!(auth::sign_in(&pool, &PEPPER, &e, PW).await.is_err());
+    assert!(auth::sign_in(&pool, &PEPPER, &e, "test password two").await.unwrap().hk.is_some());
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-023, FR-MGT-024] (household removal cascades; last parent stays)
+#[tokio::test]
+async fn removing_a_household() {
+    let Some(pool) = db().await else { return };
+    let (h, e) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap().number;
+    assert!(matches!(admin::remove_parent(&pool, &PEPPER, &e, None).await, Err(AppError::Conflict("last_parent", _))));
+    admin::remove_household(&pool, h, None).await.unwrap();
+    assert_eq!(count(&pool, "SELECT count(*) FROM public.ps_endpoints WHERE id = $1", &phone).await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.parents WHERE household_id::text = $1", &h.to_string()).await, 0);
+    assert!(auth::sign_in(&pool, &PEPPER, &e, PW).await.is_err());
+    assert!(matches!(admin::remove_household(&pool, h, None).await, Err(AppError::NotFound)));
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-013, FR-MGT-014, FR-MGT-015, FR-MGT-018] (offer, view, accept once; both sides set)
+#[tokio::test]
+async fn share_link_links_two_households() {
+    let Some(pool) = db().await else { return };
+    let (h1, _) = household(&pool).await;
+    let (h2, _) = household(&pool).await;
+    let (h3, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h1, Kind::Phone, &sip()).await.unwrap().number;
+    let gran = accounts::add(&pool, h2, Kind::Contact, &sip()).await.unwrap().number;
+
+    assert!(matches!(links::make(&pool, h1, &phone, false, false).await, Err(AppError::BadRequest("no_direction", _))));
+    assert!(matches!(links::make(&pool, h2, &phone, true, true).await, Err(AppError::NotFound)), "not owner");
+    let made = links::make(&pool, h1, &phone, true, true).await.unwrap();
+
+    assert!(matches!(links::view(&pool, h1, &made.code).await, Err(AppError::Conflict("own_household", _))));
+    assert!(matches!(links::accept(&pool, h1, None, &made.code, &phone, (true, true), None).await, Err(AppError::Conflict("own_household", _))));
+    let v = links::view(&pool, h2, &made.code).await.unwrap();
+    assert!(v.number == phone && v.can_call && v.can_receive && v.accepted.is_none());
+
+    // Only the offering household's side and the accepting one's chosen side are set.
+    let a = links::accept(&pool, h2, None, &made.code.to_uppercase(), &gran, (true, false), None).await.unwrap();
+    assert_eq!(a.mine, gran);
+    let q = "SELECT count(*) FROM app.v_can_call WHERE caller = $1";
+    assert_eq!(count(&pool, q, &phone).await, 1);
+    assert_eq!(count(&pool, q, &gran).await, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.v_can_receive WHERE callee = $1", &gran).await, 0);
+
+    // Used: gone for everyone but the household that accepted it, which can reopen it.
+    assert!(matches!(links::accept(&pool, h3, None, &made.code, &gran, (true, true), None).await, Err(AppError::NotFound)));
+    assert!(matches!(links::view(&pool, h3, &made.code).await, Err(AppError::NotFound)));
+    assert_eq!(links::view(&pool, h2, &made.code).await.unwrap().accepted.unwrap().mine, gran);
+
+    let l1 = links::list(&pool, h1).await.unwrap();
+    let l2 = links::list(&pool, h2).await.unwrap();
+    assert!(l1.len() == 1 && l1[0].mine == phone && l1[0].theirs == gran && !l1[0].i_call && l1[0].they_call);
+    assert!(l2.len() == 1 && l2[0].mine == gran && l2[0].i_call && !l2[0].they_call);
+    assert!(links::list(&pool, h3).await.unwrap().is_empty());
+
+    // A second offer of the same pair is refused; an expired one reads as unknown.
+    let again = links::make(&pool, h1, &phone, true, false).await.unwrap();
+    assert!(matches!(links::accept(&pool, h2, None, &again.code, &gran, (true, true), None).await, Err(AppError::Conflict("already_linked", _))));
+    sqlx::query("UPDATE app.share_links SET expires_at = now() - interval '1 second' WHERE token_hash = $1")
+        .bind(&crypto::token_hash(&again.code).unwrap()[..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(links::view(&pool, h2, &again.code).await, Err(AppError::NotFound)));
+    assert!(matches!(links::view(&pool, h2, "not-a-code").await, Err(AppError::NotFound)));
+}
+
+// Tests: DS-MGT-002 (data-model) [FR-MGT-017] (either side removes a link; grants, speed dials and hotline across it go)
+#[tokio::test]
+async fn removing_a_link_clears_the_pair() {
+    let Some(pool) = db().await else { return };
+    let (h1, _) = household(&pool).await;
+    let (h2, _) = household(&pool).await;
+    let (h3, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h1, Kind::Phone, &sip()).await.unwrap().number;
+    let gran = accounts::add(&pool, h2, Kind::Contact, &sip()).await.unwrap().number;
+    let made = links::make(&pool, h1, &phone, true, true).await.unwrap();
+    let a = links::accept(&pool, h2, None, &made.code, &gran, (true, true), None).await.unwrap();
+    accounts::set_hotline(&pool, h1, &phone, Some(&gran)).await.unwrap();
+    accounts::set_speed_dial(&pool, h1, &phone, "7", &gran).await.unwrap();
+
+    assert!(matches!(links::remove(&pool, h3, a.link_id).await, Err(AppError::NotFound)), "not theirs");
+    links::remove(&pool, h2, a.link_id).await.unwrap();
+    let pair = "SELECT count(*) FROM app.grants WHERE owner_number = $1 OR other_number = $1";
+    assert_eq!(count(&pool, pair, &phone).await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.speed_dials WHERE phone_number = $1", &phone).await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM app.accounts WHERE number = $1 AND hotline IS NULL", &phone).await, 1);
+    assert!(links::list(&pool, h1).await.unwrap().is_empty());
+    assert!(matches!(links::view(&pool, h2, &made.code).await, Err(AppError::NotFound)), "the used link goes with it");
+    assert!(matches!(links::remove(&pool, h1, a.link_id).await, Err(AppError::NotFound)));
+}
+
+/// A household whose first parent has signed in: (household, its key).
+async fn signed_in(pool: &PgPool) -> (Uuid, crypto::Key) {
+    let (h, e) = household(pool).await;
+    (h, auth::sign_in(pool, &PEPPER, &e, PW).await.unwrap().hk.unwrap())
+}
+
+// Tests: DS-SEC-003 (account-data-protection) [FR-MGT-019, FR-SEC-016] (names stored encrypted, bound to their row, own household only)
+#[tokio::test]
+async fn names_are_encrypted_and_scoped() {
+    let Some(pool) = db().await else { return };
+    let (h1, k1) = signed_in(&pool).await;
+    let (h2, _) = signed_in(&pool).await;
+    let phone = accounts::add(&pool, h1, Kind::Phone, &sip()).await.unwrap().number;
+    let mum = accounts::add(&pool, h1, Kind::Contact, &sip()).await.unwrap().number;
+    let other = accounts::add(&pool, h2, Kind::Contact, &sip()).await.unwrap().number;
+    let c = &mut *pool.acquire().await.unwrap();
+
+    names::set(c, h1, Some(&k1), &phone, Some("  Zebedee’s phone ")).await.unwrap();
+    let n = names::list(&pool, h1, Some(&k1)).await.unwrap();
+    assert!(!n.locked && n.names.get(&phone).map(String::as_str) == Some("Zebedee’s phone"));
+    let raw: String = sqlx::query_scalar("SELECT encode(name_ct, 'escape') FROM app.account_names WHERE number = $1")
+        .bind(&phone)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!raw.contains("Zebedee"), "name stored in plaintext");
+
+    // A ciphertext moved to another row doesn't decrypt there.
+    sqlx::query("INSERT INTO app.account_names (household_id, number, name_ct)
+                 SELECT household_id, $2, name_ct FROM app.account_names WHERE number = $1")
+        .bind(&phone)
+        .bind(&mum)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!names::list(&pool, h1, Some(&k1)).await.unwrap().names.contains_key(&mum));
+
+    assert!(matches!(names::set(c, h1, Some(&k1), &other, Some("Nope")).await, Err(AppError::NotFound)), "not visible");
+    assert!(matches!(names::set(c, h1, None, &phone, Some("Locked")).await, Err(AppError::Conflict("names_locked", _))));
+    assert!(names::list(&pool, h1, None).await.unwrap().locked);
+    for bad in ["   ", "a\nb", &"x".repeat(41)] {
+        assert!(matches!(names::set(c, h1, Some(&k1), &phone, Some(bad)).await, Err(AppError::BadRequest("invalid_name", _))), "{bad:?}");
+    }
+    names::set(c, h1, Some(&k1), &phone, None).await.unwrap();
+    assert!(!names::list(&pool, h1, Some(&k1)).await.unwrap().names.contains_key(&phone), "cleared");
+    assert!(names::list(&pool, h2, None).await.unwrap().names.is_empty());
+}
+
+// Tests: DS-SEC-003 (account-data-protection) [FR-MGT-016] (accepting names the offered account; unlinking drops that name)
+#[tokio::test]
+async fn share_link_name_follows_the_link() {
+    let Some(pool) = db().await else { return };
+    let (h1, k1) = signed_in(&pool).await;
+    let (h2, k2) = signed_in(&pool).await;
+    let phone = accounts::add(&pool, h1, Kind::Phone, &sip()).await.unwrap().number;
+    let gran = accounts::add(&pool, h2, Kind::Contact, &sip()).await.unwrap().number;
+    let c = &mut *pool.acquire().await.unwrap();
+    names::set(c, h1, Some(&k1), &phone, Some("Mia")).await.unwrap();
+    names::set(c, h2, Some(&k2), &gran, Some("Gran")).await.unwrap();
+
+    let made = links::make(&pool, h1, &phone, true, true).await.unwrap();
+    assert!(matches!(
+        links::accept(&pool, h2, Some(&k2), &made.code, &gran, (true, true), Some("\u{7}")).await,
+        Err(AppError::BadRequest("invalid_name", _))
+    ));
+    assert!(links::list(&pool, h2).await.unwrap().is_empty(), "a bad name links nothing");
+    let a = links::accept(&pool, h2, Some(&k2), &made.code, &gran, (true, true), Some("Mia (Sam’s)")).await.unwrap();
+    assert!(a.named);
+    assert_eq!(names::list(&pool, h2, Some(&k2)).await.unwrap().names.get(&phone).unwrap(), "Mia (Sam’s)");
+    // h1's own name for its phone is its own business.
+    assert_eq!(names::list(&pool, h1, Some(&k1)).await.unwrap().names.get(&phone).unwrap(), "Mia");
+    names::set(c, h1, Some(&k1), &gran, Some("Sam’s gran")).await.unwrap();
+
+    links::remove(&pool, h1, a.link_id).await.unwrap();
+    let n1 = names::list(&pool, h1, Some(&k1)).await.unwrap().names;
+    let n2 = names::list(&pool, h2, Some(&k2)).await.unwrap().names;
+    assert!(!n1.contains_key(&gran) && n1.contains_key(&phone));
+    assert!(!n2.contains_key(&phone) && n2.contains_key(&gran));
+}

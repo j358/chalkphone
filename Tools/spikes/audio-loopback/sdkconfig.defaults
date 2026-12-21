@@ -1,0 +1,19 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# Console stays on UART0 (the CH343 COM port). Disable the secondary
+# USB-Serial-JTAG console: it shares the USB PHY with the OTG host port.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# Allow a USB hub (e.g. a powered USB-C OTG adapter) between the S3 and the handset.
+CONFIG_USB_HOST_HUBS_SUPPORTED=y
+
+# 1 ms ticks so pdMS_TO_TICKS(20) is exact for 20 ms audio frames.
+CONFIG_FREERTOS_HZ=1000
+CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=2048
+
+# DSP speed: the default -Og build at 160 MHz spent ~8.9 ms of every 20 ms frame
+# on the 48k <-> 16k round trip. Optimise for speed and run at the S3's full clock.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

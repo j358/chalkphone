@@ -1,0 +1,118 @@
+#!/bin/sh
+# ChalkPhone PKI (DS-SEC-002 §2): the root CA, the issuing CA, Asterisk's server certificate and bench device
+# certificates. Every key is ECDSA P-256, which the phone's mbedTLS handles cheaply.
+#
+#   pki.sh root     <root-dir>                       root CA, 10 years. Key encrypted with a passphrase; keep the
+#                                                    directory OFF the server (FR-SEC-013)
+#   pki.sh issuing  <root-dir> <issuing-dir>         issuing CA, 2 years, signed by the root; may sign only leaves
+#   pki.sh server   <issuing-dir> <out-dir> <name>...  Asterisk's certificate; each name is a DNS name or an IP
+#   pki.sh device   <issuing-dir> <out-dir> <cn>     bench device certificate, key made here. Real phones make
+#                                                    their own key and send a CSR (FR-SEC-019)
+#   pki.sh asterisk <root-dir|root.crt> <issuing-dir> <server-dir> <out-dir>
+#                                                    the files Asterisk's mutual TLS mode reads: server.crt (with
+#                                                    the issuing CA), server.key, ca.crt. Pass the root's
+#                                                    certificate file, not its directory, if the key stays offline
+#
+# The root passphrase is prompted for, or read from PKI_ROOT_PASS if set (for scripted tests only).
+# Writes nothing over an existing key. Files land with mode 600 (keys) or 644.
+set -eu
+
+die() { echo "pki.sh: $*" >&2; exit 1; }
+need_new() { [ ! -e "$1" ] || die "$1 exists; refusing to overwrite it"; }
+umask 077
+
+newkey() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve "$@"; }
+
+serial() { openssl rand -hex 16; }
+# Passphrase options for the root key: prompt unless PKI_ROOT_PASS is set.
+rootpass() { if [ -n "${PKI_ROOT_PASS:-}" ]; then echo "$1 env:PKI_ROOT_PASS"; fi; }
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+root)
+    [ $# -eq 1 ] || die "usage: pki.sh root <root-dir>"
+    d="$1"; mkdir -p "$d"; need_new "$d/root.key"
+    [ -n "${PKI_ROOT_PASS:-}" ] || echo "Choose a passphrase for the root key (keep it in the password manager)."
+    # shellcheck disable=SC2046
+    newkey -aes256 $(rootpass -pass) -out "$d/root.key"
+    # shellcheck disable=SC2046
+    openssl req -new -x509 -key "$d/root.key" $(rootpass -passin) -sha256 -days 3650 -set_serial "0x$(serial)" \
+        -subj "/O=ChalkPhone/CN=ChalkPhone Root CA" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" \
+        -out "$d/root.crt"
+    chmod 644 "$d/root.crt"
+    echo "Root CA: $d/root.crt (copy this to the server); key $d/root.key stays offline."
+    ;;
+issuing)
+    [ $# -eq 2 ] || die "usage: pki.sh issuing <root-dir> <issuing-dir>"
+    r="$1"; d="$2"; mkdir -p "$d"; need_new "$d/issuing.key"
+    [ -f "$r/root.key" ] || die "$r/root.key not found"
+    newkey -out "$d/issuing.key"
+    openssl req -new -key "$d/issuing.key" -subj "/O=ChalkPhone/CN=ChalkPhone Issuing CA $(date +%Y-%m)" -out "$d/issuing.csr"
+    cat > "$d/issuing.ext" <<EOF
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid
+EOF
+    openssl x509 -req -in "$d/issuing.csr" -CA "$r/root.crt" -CAkey "$r/root.key" $(rootpass -passin) -set_serial "0x$(serial)" \
+        -sha256 -days 730 -extfile "$d/issuing.ext" -out "$d/issuing.crt"
+    rm -f "$d/issuing.csr" "$d/issuing.ext"
+    cp "$r/root.crt" "$d/root.crt"
+    chmod 644 "$d/issuing.crt" "$d/root.crt"
+    echo "Issuing CA: $d/issuing.crt, key $d/issuing.key (lives on the server)."
+    ;;
+server|device)
+    [ $# -ge 3 ] || die "usage: pki.sh $cmd <issuing-dir> <out-dir> <name>..."
+    i="$1"; d="$2"; shift 2; mkdir -p "$d"
+    [ -f "$i/issuing.key" ] || die "$i/issuing.key not found"
+    if [ "$cmd" = server ]; then
+        base=server; cn="$1"; san=""
+        for n in "$@"; do
+            case "$n" in
+                *[!0-9.]*) case "$n" in *:*) t=IP ;; *) t=DNS ;; esac ;;
+                *) t=IP ;;
+            esac
+            san="${san:+$san,}$t:$n"
+        done
+        ext="basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=$san"
+        days=825
+    else
+        [ $# -eq 1 ] || die "usage: pki.sh device <issuing-dir> <out-dir> <cn>"
+        cn="$1"; base="$cn"
+        ext="basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=clientAuth"
+        days=1095
+    fi
+    need_new "$d/$base.key"
+    newkey -out "$d/$base.key"
+    openssl req -new -key "$d/$base.key" -subj "/O=ChalkPhone/CN=$cn" -out "$d/$base.csr"
+    printf '%s\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' "$ext" > "$d/$base.ext"
+    openssl x509 -req -in "$d/$base.csr" -CA "$i/issuing.crt" -CAkey "$i/issuing.key" -set_serial "0x$(serial)" \
+        -sha256 -days "$days" -extfile "$d/$base.ext" -out "$d/$base.crt"
+    rm -f "$d/$base.csr" "$d/$base.ext"
+    chmod 644 "$d/$base.crt"
+    echo "$cmd certificate: $d/$base.crt, key $d/$base.key"
+    ;;
+asterisk)
+    [ $# -eq 4 ] || die "usage: pki.sh asterisk <root-dir|root.crt> <issuing-dir> <server-dir> <out-dir>"
+    r="$1"; i="$2"; s="$3"; d="$4"; mkdir -p "$d"
+    [ -d "$r" ] && r="$r/root.crt"
+    [ -f "$r" ] || r="$i/root.crt"
+    cat "$s/server.crt" "$i/issuing.crt" > "$d/server.crt"
+    cp "$s/server.key" "$d/server.key"
+    cat "$i/issuing.crt" "$r" > "$d/ca.crt"
+    chmod 644 "$d/server.crt" "$d/ca.crt"; chmod 600 "$d/server.key"
+    echo "Asterisk TLS files in $d: server.crt, server.key, ca.crt"
+    ;;
+*)
+    awk 'NR>1 && !/^#/ {exit} NR>1' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

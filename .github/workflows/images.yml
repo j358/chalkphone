@@ -1,0 +1,196 @@
+# Builds the server images and publishes them to GitHub's container registry, so servers pull them instead
+# of building (a 1 GB server can't compile Rust, and a cloud host can't reach a LAN build host).
+#
+#   ghcr.io/<owner>/chalkphone-web        Backend/Api/Dockerfile (API + built web app + migrations)
+#   ghcr.io/<owner>/chalkphone-asterisk   Backend/Asterisk/Dockerfile, target asterisk
+#   ghcr.io/<owner>/chalkphone-dbmigrate  Backend/Asterisk/Dockerfile, target dbmigrate
+#
+# Each image is built natively for linux/amd64 (x86 servers and VMs) and linux/arm64 (e.g. a Raspberry Pi), on
+# GitHub's x86 and Arm runners, pushed by digest, then joined into one multi-arch tag: a server pulls
+# the same tag and gets its own architecture. (Emulating arm64 on x86 would take an hour per Asterisk build.)
+#
+# Tags: the commit's short SHA (what a server pins), plus `main` for the latest build of main.
+# Pull requests build both architectures but never push. Each pushed tag gets a signed build provenance
+# attestation:
+#   gh attestation verify oci://ghcr.io/<owner>/chalkphone-web:<sha> --repo <owner>/chalkphone
+# Images hold no secrets: passwords, the email pepper and TLS keys stay on the server.
+name: images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Source/.dockerignore
+      - Source/Backend/Api/**
+      - Source/Backend/Asterisk/**
+      - Source/Database/migrations/**
+      - Source/Frontend/**
+      - .github/workflows/images.yml
+  pull_request:
+    paths:
+      - Source/.dockerignore
+      - Source/Backend/Api/**
+      - Source/Backend/Asterisk/**
+      - Source/Database/migrations/**
+      - Source/Frontend/**
+      - .github/workflows/images.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PUSH: ${{ github.event_name != 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write          # push to ghcr.io
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [chalkphone-web, chalkphone-asterisk, chalkphone-dbmigrate]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - image: chalkphone-web
+            context: Source
+            file: Source/Backend/Api/Dockerfile
+            target: web
+          - image: chalkphone-asterisk
+            context: Source/Backend/Asterisk
+            file: Source/Backend/Asterisk/Dockerfile
+            target: asterisk
+          - image: chalkphone-dbmigrate
+            context: Source/Backend/Asterisk
+            file: Source/Backend/Asterisk/Dockerfile
+            target: dbmigrate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to ghcr.io
+        if: env.PUSH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image name (registry paths must be lower case)
+        id: name
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.name.outputs.ref }}
+
+      # Pushed by digest only (no tag); the merge job tags the multi-arch index.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ steps.name.outputs.ref }},push-by-digest=true,name-canonical=true,push=${{ env.PUSH }}
+          # Layer cache in GitHub's Actions cache, per image and architecture.
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }},mode=max
+
+      - name: Record the digest for the merge job
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - if: env.PUSH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: ${{ matrix.image }} (tag)
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write          # tag the index on ghcr.io
+      id-token: write          # sign the provenance attestation
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [chalkphone-web, chalkphone-asterisk, chalkphone-dbmigrate]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-${{ matrix.image }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image name (registry paths must be lower case)
+        id: name
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.name.outputs.ref }}
+          tags: |
+            type=sha,prefix=,format=short
+            type=raw,value=main,enable={{is_default_branch}}
+
+      - name: Join both architectures into one tag
+        id: index
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          REF: ${{ steps.name.outputs.ref }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -eu
+          [ "$(ls | wc -l)" -eq 2 ] || { echo "expected 2 digests (amd64, arm64), got: $(ls)"; exit 1; }
+          tag_args=$(printf -- '-t %s ' $TAGS)
+          sources=$(printf "$REF@sha256:%s " *)
+          docker buildx imagetools create $tag_args $sources
+          first=$(echo "$TAGS" | head -1)
+          docker buildx imagetools inspect "$first"
+          echo "digest=$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.ref }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true

@@ -1,0 +1,10 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# Console stays on UART0 (the CH343 COM port). Disable the secondary
+# USB-Serial-JTAG console: it shares the USB PHY with the OTG host port.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# Allow a USB hub (e.g. a powered USB-C OTG adapter) between the S3 and the handset.
+CONFIG_USB_HOST_HUBS_SUPPORTED=y

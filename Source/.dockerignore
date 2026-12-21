@@ -1,0 +1,8 @@
+# Build context for Backend/Api/Dockerfile is Source/; send only what the image needs.
+*
+!Backend/Api/
+!Database/migrations/
+!Frontend/
+Backend/Api/target/
+Frontend/node_modules/
+Frontend/dist/
