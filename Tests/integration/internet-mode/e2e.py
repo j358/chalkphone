@@ -82,8 +82,11 @@ def phone_certificate(api: Api, number: str) -> tuple[str, str]:
     subject = openssl("x509", "-in", cert, "-noout", "-subject").decode().strip()
     with open(ROOT, "rb") as f:
         root_der = openssl("x509", "-outform", "DER", data=f.read())
-    check(f"{number}: certificate signed as chalkphone-{number}, with the root to check the server",
-          subject.endswith(f"CN = chalkphone-{number}") and base64.b64decode(signed["root_ca"]) == root_der, subject)
+    # The subject's spacing differs between OpenSSL versions ("CN = x" or "CN=x").
+    check(f"{number}: certificate signed as chalkphone-{number}",
+          re.search(rf"\bCN\s*=\s*chalkphone-{number}$", subject) is not None, subject)
+    check(f"{number}: setup gets the ChalkPhone root to check the server",
+          base64.b64decode(signed["root_ca"]) == root_der)
     return cert, key
 
 
