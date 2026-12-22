@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -223,6 +224,151 @@ static const char *codec_name(int pt)
     return pt == G722_PT ? "G.722" : (pt == G711_PT_PCMA ? "PCMA" : "PCMU");
 }
 
+/*
+ * Bench tone test (TONE bench command). The call sends short 1 kHz bursts instead of the mic; the mic
+ * listens for each coming back out of the other phone's earpiece (handsets laid head to tail). On the
+ * mic's own sample clock, each burst gives the mouth-to-ear delay and the level and purity of what
+ * arrived. Bursts are short so each is measured before its echo (round the loop through the other
+ * phone's mic) can come back. Analysed in 5 ms blocks: 240 samples, 1 kHz bin-centred.
+ */
+#define TT_HZ           1000
+#define TT_AMPLITUDE    16000           // about -6 dBFS
+#define TT_BLOCK        240             // 5 ms at 48 kHz
+#define TT_BLOCK_MS     5
+#define TT_BURST_MS     120
+#define TT_GAP_MS       700             // burst to burst: the last one's echoes die away
+#define TT_NOISE_MS     40              // the noise floor, from the first blocks after a burst starts
+#define TT_LISTEN_MS    600             // give up on a burst not heard by then
+#define TT_MEASURE_FROM 20              // measure from 20 ms after the onset ...
+#define TT_MEASURE_TO   100             // ... to 100 ms, before any echo
+#define TT_MS(x)        ((int64_t)(x) * (USB_AUDIO_FS / 1000))
+
+static struct {
+    volatile int request;               // bursts asked for by audio_test_tone (any task)
+    int bursts_left, burst_no;
+    int inject_left;                    // tone samples still to send
+    float ph;
+    bool listening, heard;
+    int hits;                           // consecutive blocks that look like the tone
+    int64_t at, start, next_at;         // mic sample counter now; this burst's start; the next one's
+    int64_t onset;
+    float noise_db;                     // loudest 1 kHz level before the burst could arrive
+    double tone_sum, other_sum;
+    int n;
+} s_tt;
+
+void audio_test_tone(int bursts)
+{
+    s_tt.request = bursts < 1 ? 1 : bursts > 20 ? 20 : bursts;
+}
+
+/* Tone power and total power of one 5 ms block (Goertzel at 1 kHz). */
+static void tt_block(const int16_t *x, double *tone, double *total)
+{
+    const float coeff = 2 * cosf(2 * (float)M_PI * TT_HZ / USB_AUDIO_FS);
+    float s1 = 0, s2 = 0;
+    double sum = 0;
+    for (int i = 0; i < TT_BLOCK; i++) {
+        float s0 = x[i] + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+        sum += (double)x[i] * x[i];
+    }
+    double mag2 = (double)s1 * s1 + (double)s2 * s2 - (double)coeff * s1 * s2;
+    *tone = 2 * mag2 / ((double)TT_BLOCK * TT_BLOCK);     // a pure sine of amplitude A gives A^2 / 2
+    *total = sum / TT_BLOCK;
+}
+
+static float tt_db(double power)
+{
+    return power > 0 ? 10 * log10f(power / (32768.0 * 32768.0 / 2)) : -120;     // dB relative to a full-scale sine
+}
+
+static void tt_done(void)
+{
+    s_tt.listening = false;
+    if (!s_tt.heard) {
+        ESP_LOGW(TAG, "Tone burst %d: not heard (noise %.1f dBFS; handsets head to tail?)", s_tt.burst_no, s_tt.noise_db);
+    } else {
+        double purity = s_tt.other_sum > 0 ? 10 * log10(s_tt.tone_sum / s_tt.other_sum) : 99;
+        ESP_LOGI(TAG, "Tone burst %d: delay %d ms, level %.1f dBFS, purity %.1f dB, noise %.1f dBFS", s_tt.burst_no,
+                 (int)((s_tt.onset - s_tt.start) / TT_MS(1)), tt_db(s_tt.n ? s_tt.tone_sum / s_tt.n : 0), purity,
+                 s_tt.noise_db);
+    }
+}
+
+/* Listen on the real mic frame (before a burst replaces it). */
+static void tt_listen(const int16_t *mic)
+{
+    for (int b = 0; s_tt.listening && b < USB_AUDIO_FRAME / TT_BLOCK; b++) {
+        int64_t at = s_tt.at + b * TT_BLOCK, since_start = at - s_tt.start;
+        double tone, total;
+        tt_block(mic + b * TT_BLOCK, &tone, &total);
+        float level = tt_db(tone);
+        if (since_start < TT_MS(TT_NOISE_MS)) {
+            s_tt.noise_db = level > s_tt.noise_db ? level : s_tt.noise_db;     // nothing can be back this soon
+            continue;
+        }
+        if (!s_tt.heard) {
+            bool looks = tone > 0.5 * total && level > s_tt.noise_db + 15;
+            s_tt.hits = looks ? s_tt.hits + 1 : 0;
+            if (s_tt.hits == 2) {                       // two blocks in a row: 10 ms of tone
+                s_tt.heard = true;
+                s_tt.onset = at - TT_BLOCK;
+            } else if (since_start > TT_MS(TT_LISTEN_MS)) {
+                tt_done();
+            }
+            continue;
+        }
+        int64_t since = at - s_tt.onset;
+        if (since >= TT_MS(TT_MEASURE_TO)) {
+            tt_done();
+        } else if (since >= TT_MS(TT_MEASURE_FROM)) {
+            s_tt.tone_sum += tone;
+            s_tt.other_sum += total > tone ? total - tone : 0;
+            s_tt.n++;
+        }
+    }
+    s_tt.at += USB_AUDIO_FRAME;
+}
+
+/* Start the next burst when due, and replace the mic frame with it. True while sending a burst. */
+static bool tt_inject(int16_t *mic)
+{
+    if (s_tt.request) {
+        s_tt.bursts_left = s_tt.request;
+        s_tt.request = 0;
+        s_tt.burst_no = 0;
+        s_tt.next_at = s_tt.at;
+    }
+    if (s_tt.bursts_left && !s_tt.listening && !s_tt.inject_left && s_tt.at >= s_tt.next_at) {
+        s_tt.bursts_left--;
+        s_tt.burst_no++;
+        s_tt.inject_left = TT_MS(TT_BURST_MS);
+        s_tt.start = s_tt.at - USB_AUDIO_FRAME;    // this frame, which tt_listen has just counted
+        s_tt.next_at = s_tt.at + TT_MS(TT_GAP_MS);
+        s_tt.listening = true;
+        s_tt.heard = false;
+        s_tt.hits = 0;
+        s_tt.noise_db = -120;
+        s_tt.n = 0;
+        s_tt.tone_sum = s_tt.other_sum = 0;
+        s_tt.ph = 0;
+    }
+    if (!s_tt.inject_left) {
+        return false;
+    }
+    for (int i = 0; i < USB_AUDIO_FRAME; i++) {
+        mic[i] = s_tt.inject_left > 0 ? (int16_t)(TT_AMPLITUDE * sinf(s_tt.ph)) : 0;
+        s_tt.inject_left -= s_tt.inject_left > 0;
+        s_tt.ph += 2 * (float)M_PI * TT_HZ / USB_AUDIO_FS;
+        if (s_tt.ph > 2 * (float)M_PI) {
+            s_tt.ph -= 2 * (float)M_PI;
+        }
+    }
+    return true;
+}
+
 static void audio_task(void *arg)
 {
     static int16_t mic[USB_AUDIO_FRAME], spk[USB_AUDIO_FRAME];
@@ -363,9 +509,13 @@ static void audio_task(void *arg)
                 mic_fail++;
             }
             int64_t t0 = esp_timer_get_time();
+            tt_listen(mic);                         // bench tone test: hear the real mic first
+            bool tone = tt_inject(mic);             // ... then send the tone instead of it
             rc_decimate(&tx_rc, mic, USB_AUDIO_FRAME, pcm);
             hpf_run(&tx_hpf, pcm, frame);
-            agc_run(&tx_agc, pcm, frame);
+            if (!tone) {
+                agc_run(&tx_agc, pcm, frame);       // the test tone goes out at a fixed level
+            }
             pkt[0] = 0x80;
             pkt[1] = media.pt | (first_tx ? 0x80 : 0);      // marker on the first packet
             pkt[2] = seq >> 8;

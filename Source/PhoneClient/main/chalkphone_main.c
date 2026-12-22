@@ -23,7 +23,9 @@
  *   flashing cyan   calling out
  *   blue            in a call
  */
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/timers.h"
@@ -40,13 +42,14 @@
 #include "keypad.h"
 #include "led.h"
 #include "setup.h"
+#include "spike.h"
 #include "sip.h"
 #include "usb_audio.h"
 #include "wifi.h"
 
 static const char *TAG = "chalkphone";
 
-#if __has_include("secrets.h")
+#if CHALKPHONE_HAVE_SECRETS     // set by main/CMakeLists.txt when secrets.h exists
 #include "secrets.h"            // stage 1 and test handsets: settings compiled in, used until a phone is set up
 #define HAVE_SECRETS 1
 #endif
@@ -142,11 +145,17 @@ static void load_redial(void)
 
 static void on_wifi(bool up, const char *ip)
 {
+    spike_network(up);
     if (up) {
         sip_network_up(ip);
     } else {
         sip_network_down();
     }
+}
+
+static bool in_call(void)
+{
+    return s_call == CALL_ACTIVE;
 }
 
 static void on_sip(sip_state_t st)
@@ -345,6 +354,62 @@ static void on_button(button_t b)
     xSemaphoreGive(s_ui);
 }
 
+#if CONFIG_CHALKPHONE_BENCH_COMMANDS
+/*
+ * Bench commands on the serial console (menuconfig -> ChalkPhone -> Spikes): CALL <number>, ANSWER,
+ * HANGUP, STATE. They take the same paths as the buttons, so tones, the LED, redial and "the kid hung
+ * up: no call-ended tone" behave as on a real press. Tools/bench_calls.py drives two phones with them.
+ */
+static const char *bench(const char *cmd, const char *arg)
+{
+    static const char *calls[] = { "IDLE", "RINGING", "CALLING", "RINGBACK", "ACTIVE" };
+    static char out[96];
+    const char *r = NULL;
+    xSemaphoreTake(s_ui, portMAX_DELAY);
+    if (strcasecmp(cmd, "CALL") == 0) {
+        if (s_needs_setup || s_call != CALL_IDLE || !arg[0]) {
+            r = "ERR not idle, or no number";
+        } else {
+            ESP_LOGI(TAG, "Bench: dial %s", arg);
+            sip_dial(arg);
+            s_action_at_ms = now_ms();
+            r = "OK";
+        }
+    } else if (strcasecmp(cmd, "ANSWER") == 0) {
+        if (s_call == CALL_RINGING) {
+            ESP_LOGI(TAG, "Bench: answer");
+            sip_answer();
+            s_action_at_ms = now_ms();
+            r = "OK";
+        } else {
+            r = "ERR not ringing";
+        }
+    } else if (strcasecmp(cmd, "HANGUP") == 0) {
+        if (s_call != CALL_IDLE) {
+            ESP_LOGI(TAG, "Bench: hang up");
+            s_hung_up_here = true;
+            sip_hangup();
+            s_action_at_ms = now_ms();
+            r = "OK";
+        } else {
+            r = "ERR no call";
+        }
+    } else if (strcasecmp(cmd, "TONE") == 0) {
+        if (s_call == CALL_ACTIVE) {
+            audio_test_tone(arg[0] ? atoi(arg) : 5);       // TONE [bursts]
+            r = "OK";
+        } else {
+            r = "ERR not in a call";
+        }
+    } else if (strcasecmp(cmd, "STATE") == 0) {
+        snprintf(out, sizeof(out), "OK call %s, sip %s", calls[s_call], sip_state_name(s_sip));
+        r = out;
+    }
+    xSemaphoreGive(s_ui);
+    return r;
+}
+#endif
+
 #ifdef HAVE_SECRETS
 /* Stage 1 fallback, for a phone that hasn't been set up: the board's Wi-Fi MAC picks its SIP account,
  * Wi-Fi transmit power, keypad wiring and optionally its own server from SIP_ACCOUNTS in secrets.h. A
@@ -426,6 +491,9 @@ void app_main(void)
     led_init(CONFIG_CHALKPHONE_LED_GPIO);
     led_set(LED_NO_WIFI);
     s_ui = xSemaphoreCreateMutex();
+#if CONFIG_CHALKPHONE_BENCH_COMMANDS
+    setup_bench(bench);
+#endif
     s_flash = xTimerCreate("call_led", pdMS_TO_TICKS(250), pdTRUE, NULL, flash_cb);
     s_dead_check = xTimerCreate("dead_call", pdMS_TO_TICKS(1000), pdTRUE, NULL, dead_check_cb);
     ESP_LOGI(TAG, "ChalkPhone: incoming calls, keypad dialling, redial on a long press");
@@ -441,21 +509,26 @@ void app_main(void)
     }
 #endif
     s_needs_setup = !ready;
+    if (s_needs_setup) {
+        s_settings.keypad = CONFIG_CHALKPHONE_KEYPAD_BEFORE_SETUP;     // so the keypad can be checked first
+    }
     const int tx_dbm = tx_dbm_of(&s_settings);
 
     usb_audio_start(s_volume);
     buttons_start(on_button, !keypad_uses_gpio(s_settings.keypad, 0));     // GPIO0 is the BOOT button
     keypad_start(s_settings.keypad, on_key);
     audio_start(CONFIG_CHALKPHONE_RTP_PORT);
+    spike_start(in_call);
 
     if (s_needs_setup) {
         ESP_LOGW(TAG, "No settings: waiting for setup over USB serial (send SETUP; see setup.h)");
         xTimerStart(xTimerCreate("setup_led", pdMS_TO_TICKS(1000), pdTRUE, NULL, setup_blink_cb), 0);
         return;
     }
-    const int port = s_settings.sip_port ? s_settings.sip_port : CONFIG_CHALKPHONE_SIP_PORT;
-    ESP_LOGI(TAG, "Settings from %s: SIP account %s on %s:%d, Wi-Fi TX power %d dBm, keypad layout %d", from,
-             s_settings.sip_user, s_settings.sip_host, port, tx_dbm, s_settings.keypad);
+    const bool tls = s_settings.sip_tls;
+    const int port = s_settings.sip_port ? s_settings.sip_port : tls ? 5061 : CONFIG_CHALKPHONE_SIP_PORT;
+    ESP_LOGI(TAG, "Settings from %s: SIP account %s on %s:%d over %s, Wi-Fi TX power %d dBm, keypad layout %d",
+             from, s_settings.sip_user, s_settings.sip_host, port, tls ? "TLS" : "UDP", tx_dbm, s_settings.keypad);
 
     const sip_config_t sip = {
         .server = s_settings.sip_host,
@@ -465,6 +538,7 @@ void app_main(void)
         .user = s_settings.sip_user,
         .password = s_settings.sip_pass,
         .expires = CONFIG_CHALKPHONE_SIP_EXPIRES,
+        .tls = tls,
         .on_state = on_sip,
         .on_call = on_call,
     };
