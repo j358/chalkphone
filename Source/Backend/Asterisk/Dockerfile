@@ -38,7 +38,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=build /out/ /
 COPY odbc.ini odbcinst.ini /etc/
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN ldconfig \
+# The ODBC driver's directory depends on the CPU (x86_64-linux-gnu, aarch64-linux-gnu); odbcinst.ini names one
+# fixed path for every architecture. Fails the build if the driver is missing.
+RUN drv="$(find /usr/lib -path '*/odbc/psqlodbcw.so' | head -n1)" \
+    && [ -n "$drv" ] && ln -s "$drv" /usr/local/lib/psqlodbcw.so \
+    && ldconfig \
     && mkdir -p /etc/asterisk /var/lib/asterisk /var/log/asterisk /var/spool/asterisk /run/asterisk \
     && chown -R asterisk:asterisk /etc/asterisk /var/lib/asterisk /var/log/asterisk /var/spool/asterisk /run/asterisk \
     && chmod +x /usr/local/bin/entrypoint.sh
