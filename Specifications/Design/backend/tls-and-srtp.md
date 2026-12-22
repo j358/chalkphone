@@ -42,6 +42,7 @@ Accounts follow the mode. The web service writes each account's transport and me
 | Phone certificate | `CN=chalkphone-<number>`, ECDSA P‑256, valid 3 years. The number is for logs only: Asterisk can't tie the certificate to the SIP login, so it gates and doesn't identify. Key pair made on the phone; certificate request out and certificate back over USB serial during setup. The key never leaves the phone ([FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets), [device-setup.md](../phone-client/device-setup.md)) |
 | Renewal | Set the phone up again over USB. The web app shows each phone's certificate expiry and warns from 60 days before it |
 | Parents' mobiles | **Paused.** Linphone for iOS can't load a client certificate: provisioning XML only takes file paths, and the app has no import or setting (source review of liblinphone and linphone‑iphone `master`, 2026‑12‑22). An internet‑facing server needs another route for mobiles, probably WireGuard ([ADR-007](../../Decisions/ADR-007-internet-facing-mutual-tls.md)'s fallback) *(TBD)* |
+| Curves | P‑256 by default. `PKI_CURVE=P-384` makes P‑384 keys in `pki.sh`, and the web service signs P‑256 or P‑384 phone requests. Each signature's hash follows the signer's curve (SHA‑384 for P‑384). P‑384 is under test on the phone (handshake time, memory) *(TBD)* |
 | Revocation | PJSIP has no CRL option. A lost device: disable its account ([§5](#5-disabling-an-account)); its certificate still passes the TLS handshake until the issuing CA is replaced |
 
 ## 4. Media

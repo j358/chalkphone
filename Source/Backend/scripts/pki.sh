@@ -1,6 +1,8 @@
 #!/bin/sh
 # ChalkPhone PKI (DS-SEC-002 §2): the root CA, the issuing CA, Asterisk's server certificate and bench device
-# certificates. Every key is ECDSA P-256, which the phone's mbedTLS handles cheaply.
+# certificates. Keys are ECDSA P-256, which the phone's mbedTLS handles cheaply, or P-384 with PKI_CURVE=P-384
+# (each key made in that run; a mixed chain is fine). A signature's hash follows the signer's curve: SHA-256 for
+# P-256, SHA-384 for P-384.
 #
 #   pki.sh root     <root-dir>                       root CA, 10 years. Key encrypted with a passphrase; keep the
 #                                                    directory OFF the server (FR-SEC-013)
@@ -9,6 +11,10 @@
 #   pki.sh device   <issuing-dir> <out-dir> <cn>     bench device certificate, key made here. Real phones make
 #                                                    their own key and the web service signs their request
 #                                                    (FR-SEC-019). No certificate outlives the issuing CA
+#   pki.sh sign     <issuing-dir> <request> <number> <out.crt>
+#                                                    signs a phone's own request (PEM or DER) as the web service
+#                                                    does: CN=chalkphone-<number>, client authentication, 3 years.
+#                                                    For the bench; the setup page uses the web service
 #   pki.sh asterisk <root-dir|root.crt> <issuing-dir> <server-dir> <out-dir>
 #                                                    the files Asterisk's mutual TLS mode reads: server.crt (with
 #                                                    the issuing CA), server.key, ca.crt. Pass the root's
@@ -22,7 +28,18 @@ die() { echo "pki.sh: $*" >&2; exit 1; }
 need_new() { [ ! -e "$1" ] || die "$1 exists; refusing to overwrite it"; }
 umask 077
 
-newkey() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve "$@"; }
+CURVE="${PKI_CURVE:-P-256}"
+case "$CURVE" in P-256|P-384) ;; *) die "PKI_CURVE must be P-256 or P-384" ;; esac
+newkey() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:"$CURVE" -pkeyopt ec_param_enc:named_curve "$@"; }
+# The hash a certificate's key signs with: SHA-384 for a P-384 key, SHA-256 otherwise.
+md_of() { if openssl x509 -in "$1" -noout -text | grep -q 'NIST CURVE: P-384'; then echo -sha384; else echo -sha256; fi; }
+# Days until a CA certificate expires; dies when it has.
+days_left() {
+    end="$(openssl x509 -in "$1" -noout -enddate | cut -d= -f2)"
+    left=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
+    [ "$left" -ge 1 ] || die "the issuing CA expires $end; make a new one (pki.sh issuing)"
+    echo "$left"
+}
 
 serial() { openssl rand -hex 16; }
 # Passphrase options for the root key: prompt unless PKI_ROOT_PASS is set.
@@ -37,7 +54,9 @@ root)
     # shellcheck disable=SC2046
     newkey -aes256 $(rootpass -pass) -out "$d/root.key"
     # shellcheck disable=SC2046
-    openssl req -new -x509 -key "$d/root.key" $(rootpass -passin) -sha256 -days 3650 -set_serial "0x$(serial)" \
+    md=-sha256; [ "$CURVE" = P-384 ] && md=-sha384
+    # shellcheck disable=SC2046
+    openssl req -new -x509 -key "$d/root.key" $(rootpass -passin) "$md" -days 3650 -set_serial "0x$(serial)" \
         -subj "/O=ChalkPhone/CN=ChalkPhone Root CA" \
         -addext "basicConstraints=critical,CA:TRUE" \
         -addext "keyUsage=critical,keyCertSign,cRLSign" \
@@ -58,8 +77,9 @@ keyUsage=critical,keyCertSign,cRLSign
 subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid
 EOF
+    # shellcheck disable=SC2046
     openssl x509 -req -in "$d/issuing.csr" -CA "$r/root.crt" -CAkey "$r/root.key" $(rootpass -passin) -set_serial "0x$(serial)" \
-        -sha256 -days 1825 -extfile "$d/issuing.ext" -out "$d/issuing.crt"
+        "$(md_of "$r/root.crt")" -days 1825 -extfile "$d/issuing.ext" -out "$d/issuing.crt"
     rm -f "$d/issuing.csr" "$d/issuing.ext"
     cp "$r/root.crt" "$d/root.crt"
     chmod 644 "$d/issuing.crt" "$d/root.crt"
@@ -92,19 +112,35 @@ extendedKeyUsage=clientAuth"
         days=1095
     fi
     # Never past the issuing CA (tls-and-srtp §3): a certificate outliving its issuer stops verifying.
-    end="$(openssl x509 -in "$i/issuing.crt" -noout -enddate | cut -d= -f2)"
-    left=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
-    [ "$left" -ge 1 ] || die "the issuing CA expires $end; make a new one (pki.sh issuing)"
+    left="$(days_left "$i/issuing.crt")"
     [ "$days" -le "$left" ] || days="$left"
     need_new "$d/$base.key"
     newkey -out "$d/$base.key"
     openssl req -new -key "$d/$base.key" -subj "/O=ChalkPhone/CN=$cn" -out "$d/$base.csr"
     printf '%s\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' "$ext" > "$d/$base.ext"
     openssl x509 -req -in "$d/$base.csr" -CA "$i/issuing.crt" -CAkey "$i/issuing.key" -set_serial "0x$(serial)" \
-        -sha256 -days "$days" -extfile "$d/$base.ext" -out "$d/$base.crt"
+        "$(md_of "$i/issuing.crt")" -days "$days" -extfile "$d/$base.ext" -out "$d/$base.crt"
     rm -f "$d/$base.csr" "$d/$base.ext"
     chmod 644 "$d/$base.crt"
     echo "$cmd certificate: $d/$base.crt, key $d/$base.key"
+    ;;
+sign)
+    [ $# -eq 4 ] || die "usage: pki.sh sign <issuing-dir> <request> <number> <out.crt>"
+    i="$1"; req="$2"; n="$3"; out="$4"
+    [ -f "$i/issuing.key" ] || die "$i/issuing.key not found"
+    case "$n" in *[!0-9]*|'') die "the number must be digits" ;; esac
+    need_new "$out"
+    fmt=PEM; grep -q -- '-----BEGIN' "$req" || fmt=DER
+    openssl req -in "$req" -inform "$fmt" -verify -noout 2>/dev/null || die "$req is not a valid, signed request"
+    openssl req -in "$req" -inform "$fmt" -noout -text | grep -qE 'NIST CURVE: P-(256|384)' || die "the key must be ECDSA P-256 or P-384"
+    days=1095; left="$(days_left "$i/issuing.crt")"; [ "$days" -le "$left" ] || days="$left"
+    t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+    printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nauthorityKeyIdentifier=keyid\n' > "$t/ext"
+    # The request's own name and extensions are ignored, as in the web service (FR-SEC-019).
+    openssl x509 -req -in "$req" -inform "$fmt" -CA "$i/issuing.crt" -CAkey "$i/issuing.key" -set_serial "0x$(serial)" \
+        "$(md_of "$i/issuing.crt")" -days "$days" -subj "/O=ChalkPhone/CN=chalkphone-$n" -extfile "$t/ext" -out "$out"
+    chmod 644 "$out"
+    echo "phone certificate: $out (DER for SET cert: openssl x509 -in $out -outform DER | base64 -w0)"
     ;;
 asterisk)
     [ $# -eq 4 ] || die "usage: pki.sh asterisk <root-dir|root.crt> <issuing-dir> <server-dir> <out-dir>"
