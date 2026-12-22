@@ -15,7 +15,8 @@ One setting per server, `SIP_MODE` in `.env`, read by both Asterisk and the web 
 | UDP and TCP 5060 | Open | **None** ([FR-SEC-009](../../Requirements/domain/security-and-privacy.md#2-exposure)) |
 | TLS on 5061 | Optional: `SIP_TLS=yes` (test, any certificate) or `mutual` (rehearsal) | **Mutual TLS, required** |
 | SRTP | Optional: `SIP_SRTP=yes` | **Required** |
-| Accounts' transport | 5060 (or TLS when `SIP_TLS` is on) | TLS |
+| Accounts' transport | Not fixed: Asterisk follows each device's registration (UDP, TCP or TLS) | TLS |
+| Phones set up for | UDP 5060 | TLS 5061 |
 | RTP ports | 10000–10099 | 10000–19999 |
 
 Accounts follow the mode. The web service writes each account's transport and media encryption when it creates the account, and brings every existing account into line when it starts. A mode change is an `.env` edit and a restart of both services.
