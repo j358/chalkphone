@@ -458,3 +458,24 @@ async fn dialplan_role_is_remade_after_a_restore_without_roles() {
     crate::enable_dialplan_login(&pool, &args).await.unwrap(); // and again at the next start
     assert_eq!(exists().await, Some((true, true, false)));
 }
+
+// Tests: DS-CAL-001 (dialplan) [FR-CAL-024] (the server side: a call whose audio stops is hung up, every endpoint has rtp_timeout 30)
+#[tokio::test]
+async fn every_endpoint_hangs_up_on_silent_media() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap();
+    let t: Option<i32> = sqlx::query_scalar("SELECT rtp_timeout FROM public.ps_endpoints WHERE id = $1")
+        .bind(&phone.number)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(t, Some(30));
+    let unset: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.ps_endpoints WHERE id IN (SELECT number FROM app.accounts) AND rtp_timeout IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unset, 0, "the migration set it on existing endpoints");
+}

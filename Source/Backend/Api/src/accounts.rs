@@ -124,13 +124,16 @@ async fn write_realtime(
     .execute(&mut **tx)
     .await?;
     // Caller ID carries the number only, never a name (FR-MGT-019). Transport and media encryption follow the
-    // server's mode (tls-and-srtp §1); the encryption literal comes from SipArgs, never from input.
+    // server's mode (tls-and-srtp §1); the encryption literal comes from SipArgs, never from input. A call
+    // whose audio stops for 30 s is hung up (asterisk.md §2): a phone that lost power or its connection can't
+    // send BYE, and the other party would otherwise be left on an open line.
+    // Verifies: DS-CAL-001 (dialplan) [FR-CAL-024] (the server hangs up the other leg too)
     sqlx::query(&format!(
         "INSERT INTO public.ps_endpoints (id, transport, aors, auth, context, disallow, allow, callerid,
                                           direct_media, rtp_symmetric, force_rport, rewrite_contact,
-                                          media_encryption, media_encryption_optimistic)
+                                          media_encryption, media_encryption_optimistic, rtp_timeout)
          VALUES ($1, $2, $1, $1, 'kidphone', 'all', 'g722,ulaw,alaw', '<' || $1 || '>', 'no', 'yes', 'yes', 'yes',
-                 '{}', 'no')",
+                 '{}', 'no', 30)",
         sip.media_encryption()
     ))
     .bind(number)

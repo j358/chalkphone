@@ -329,10 +329,12 @@
     "label": "dead-call-timeout",
     "domain": "domain/calling.md",
     "architecture": [
-      "PhoneClient"
+      "PhoneClient",
+      "Backend/Asterisk"
     ],
     "design": [
-      "DS-PHN-004"
+      "DS-PHN-004",
+      "DS-CAL-001"
     ],
     "tests": [],
     "status": "implemented"
