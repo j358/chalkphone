@@ -336,6 +336,8 @@ static void cmd_show(phone_settings_t *staged)
         reply(enc[0] ? "%s %s" : "%s", k->key, enc);
     }
     const identity_t *id = identity_load();
+    key_curve_t kc = identity_key_curve();
+    reply(kc == KEY_P384 ? "key p384" : kc == KEY_P256 ? "key p256" : "key");
     show_der("cert", &s_cert, id->cert, id->cert_len);
     show_der("ca", &s_ca, id->ca, id->ca_len);
     reply("OK");
@@ -402,7 +404,12 @@ static void handle(char *line, phone_settings_t *staged)
         }
     } else if (strcasecmp(line, "CSR") == 0) {
         static char b64[1024];
-        if (identity_csr(staged->sip_user, b64, sizeof(b64)) == ESP_OK) {
+        // CSR [p256|p384]: the curve of the phone's key (a different one replaces it), P-256 by default
+        key_curve_t curve = !args[0] || strcasecmp(args, "p256") == 0 ? KEY_P256
+                            : strcasecmp(args, "p384") == 0 ? KEY_P384 : KEY_NONE;
+        if (curve == KEY_NONE) {
+            reply("ERR CSR: the curve is p256 or p384");
+        } else if (identity_csr(staged->sip_user, curve, b64, sizeof(b64)) == ESP_OK) {
             reply("CSR %s", b64);
         } else {
             reply("ERR CSR: could not make the key or the request");

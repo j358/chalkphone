@@ -119,6 +119,8 @@ def main() -> int:
     ap.add_argument("--keypad", type=int, help="keypad wiring layout (keypad.h)")
     ap.add_argument("--cert-api", dest="cert_api", help="the web app's address: get the phone a certificate there")
     ap.add_argument("--login", help="parent sign-in (email) for --cert-api")
+    ap.add_argument("--curve", choices=("p256", "p384"), default="p256",
+                    help="with --cert-api: the curve of the phone's key (another one replaces the stored key)")
     ap.add_argument("--show", action="store_true", help="print the settings (passwords as *) and stop")
     ap.add_argument("--clear", action="store_true", help="erase the settings (factory reset) and restart")
     args = ap.parse_args()
@@ -152,7 +154,7 @@ def main() -> int:
             number = shown.get("sip_user", "")
             if not number:
                 raise SystemExit("set --user first: the certificate is for the phone's number")
-            phone.send("CSR")
+            phone.send(f"CSR {args.curve}")
             csr = None
             end = time.monotonic() + 20      # making the key takes a moment
             while csr is None and time.monotonic() < end:
