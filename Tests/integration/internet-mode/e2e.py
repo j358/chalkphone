@@ -100,7 +100,10 @@ def openssl(*args: str, data: bytes | None = None) -> bytes:
 def phone_certificate(api: Api, number: str) -> tuple[str, str]:
     """As the setup page does: a key made 'on the phone', its request signed by the server."""
     key = f"{WORK}/phone-{number}.key"
-    openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", key)
+    # P-256, or P-384 with PKI_CURVE=P-384. The request is signed with openssl's default SHA-256 either way, as
+    # the phone's mbedTLS does: the server must keep the key's own curve.
+    curve = os.environ.get("E2E_CURVE", "P-256")
+    openssl("genpkey", "-algorithm", "EC", "-pkeyopt", f"ec_paramgen_curve:{curve}", "-out", key)
     csr = openssl("req", "-new", "-key", key, "-subj", "/CN=asks-for-anything", "-outform", "DER")
     signed = api.ok("POST", f"/api/phones/{number}/certificate", {"csr": base64.b64encode(csr).decode()})
     cert = f"{WORK}/phone-{number}.crt"
@@ -112,6 +115,9 @@ def phone_certificate(api: Api, number: str) -> tuple[str, str]:
     # The subject's spacing differs between OpenSSL versions ("CN = x" or "CN=x").
     check(f"{number}: certificate signed as chalkphone-{number}",
           re.search(rf"\bCN\s*=\s*chalkphone-{number}$", subject) is not None, subject)
+    text = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True).stdout.decode()
+    check(f"{number}: certificate keeps the phone's {curve} key", f"NIST CURVE: {curve}" in text,
+          re.findall(r"NIST CURVE: \S+|Unable to load.*", text))
     check(f"{number}: setup gets the ChalkPhone root to check the server",
           base64.b64decode(signed["root_ca"]) == root_der)
     return cert, key
