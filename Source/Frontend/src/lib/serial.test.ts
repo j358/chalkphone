@@ -71,13 +71,14 @@ describe('SetupSession', () => {
     await expect(s.ask('SHOW', 10)).rejects.toBeInstanceOf(SetupError)
   })
 
-  it('CSR: waits out log lines for the request; SET cert stores the certificate', async () => {
+  it('CSR: waits out log lines for the request; SET cert and SET ca store the certificate and root', async () => {
     const { s, sent } = phone((cmd) =>
-      cmd === 'CSR' ? ['I (5) keygen', 'CSR MIIBcsr=='] : cmd.startsWith('SET cert ') ? ['OK'] : null,
+      cmd === 'CSR' ? ['I (5) keygen', 'CSR MIIBcsr=='] : cmd.startsWith('SET ') ? ['OK'] : null,
     )
     await expect(s.csr()).resolves.toBe('MIIBcsr==')
-    await s.setCert('MIIBcert+/=')
-    expect(sent).toEqual(['CSR', 'SET cert MIIBcert+/='])
+    await s.setDer('cert', 'MIIBcert+/=')
+    await s.setDer('ca', 'MIIBroot')
+    expect(sent).toEqual(['CSR', 'SET cert MIIBcert+/=', 'SET ca MIIBroot'])
   })
 
   it('CSR: an old phone without it says so', async () => {

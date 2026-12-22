@@ -135,10 +135,13 @@ export class SetupSession {
     }
   }
 
-  /** Stores the phone's signed certificate, base64 DER (device-setup.md §2). */
-  async setCert(certificate: string) {
-    const last = (await this.ask(`SET cert ${certificate}`)).at(-1)!
-    if (last !== 'OK') throw new SetupError(`Certificate: ${reason(last)}`)
+  /**
+   * Mutual TLS (device-setup.md §2): `cert` stores the phone's signed certificate; `ca` the ChalkPhone root it
+   * checks the server against. Both single-line base64 DER.
+   */
+  async setDer(key: 'cert' | 'ca', der: string) {
+    const last = (await this.ask(`SET ${key} ${der}`)).at(-1)!
+    if (last !== 'OK') throw new SetupError(`${key === 'cert' ? 'Certificate' : 'Server check'}: ${reason(last)}`)
   }
 
   async commit() {

@@ -107,7 +107,8 @@ export function PhoneSetupPage() {
       if (plan.newCertificate) {
         // The key stays on the phone; only its request and the signed certificate cross (FR-SEC-019).
         const signed = await api.signCertificate(number, await s.csr())
-        await s.setCert(signed.certificate)
+        await s.setDer('cert', signed.certificate)
+        await s.setDer('ca', signed.root_ca)
       }
       await s.commit()
       setMustRenew(false)
