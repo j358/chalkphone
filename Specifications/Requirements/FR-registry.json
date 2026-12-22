@@ -1102,7 +1102,7 @@
       "DS-MGT-001"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-004": {
     "title": "Disabling an account stops it within 5 s regardless of certificate",
@@ -1270,7 +1270,7 @@
       "DS-MGT-003"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-015": {
     "title": "Parent email stored only as a keyed hash; key not in the database",
@@ -1284,7 +1284,7 @@
       "DS-SEC-003"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-016": {
     "title": "A database copy reveals no household names",
@@ -1298,7 +1298,7 @@
       "DS-SEC-003"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   },
   "FR-SEC-017": {
     "title": "Names readable by the service only during a parent's session",
@@ -1311,7 +1311,7 @@
       "DS-SEC-003"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   },
   "FR-SEC-018": {
     "title": "Phone's Wi-Fi password never reaches the server",
