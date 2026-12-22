@@ -11,6 +11,10 @@ const SECRET = new Set<Key>(['wifi_pass', 'sip_pass'])
 export type Shown = Partial<Record<Exclude<Key, 'wifi_pass' | 'sip_pass'>, string>> & {
   wifi_pass_set: boolean
   sip_pass_set: boolean
+  /** Mutual TLS: the phone's certificate expiry (YYYY-MM-DD), null when it has none, undefined if SHOW didn't say. */
+  cert_not_after?: string | null
+  /** Mutual TLS: whether the phone holds the root it checks the server against; undefined if SHOW didn't say. */
+  ca_set?: boolean
 }
 
 export class SetupError extends Error {}
@@ -105,8 +109,11 @@ export class SetupSession {
     for (const l of out.slice(0, -1)) {
       const sp = l.indexOf(' ')
       const key = (sp < 0 ? l : l.slice(0, sp)) as Key
-      if (!KEYS.includes(key)) continue // a stray log line
       const value = decode(sp < 0 ? '' : l.slice(sp + 1))
+      // `cert <not-after>` / `ca <not-after>`, or the bare word when unset (device-setup.md §2).
+      if ((key as string) === 'cert') shown.cert_not_after = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
+      else if ((key as string) === 'ca') shown.ca_set = value !== ''
+      if (!KEYS.includes(key)) continue // cert, ca, or a stray log line
       if (key === 'wifi_pass') shown.wifi_pass_set = value === '*'
       else if (key === 'sip_pass') shown.sip_pass_set = value === '*'
       else shown[key] = value
