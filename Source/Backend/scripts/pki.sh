@@ -4,10 +4,11 @@
 #
 #   pki.sh root     <root-dir>                       root CA, 10 years. Key encrypted with a passphrase; keep the
 #                                                    directory OFF the server (FR-SEC-013)
-#   pki.sh issuing  <root-dir> <issuing-dir>         issuing CA, 2 years, signed by the root; may sign only leaves
+#   pki.sh issuing  <root-dir> <issuing-dir>         issuing CA, 5 years, signed by the root; may sign only leaves
 #   pki.sh server   <issuing-dir> <out-dir> <name>...  Asterisk's certificate; each name is a DNS name or an IP
 #   pki.sh device   <issuing-dir> <out-dir> <cn>     bench device certificate, key made here. Real phones make
-#                                                    their own key and send a CSR (FR-SEC-019)
+#                                                    their own key and the web service signs their request
+#                                                    (FR-SEC-019). No certificate outlives the issuing CA
 #   pki.sh asterisk <root-dir|root.crt> <issuing-dir> <server-dir> <out-dir>
 #                                                    the files Asterisk's mutual TLS mode reads: server.crt (with
 #                                                    the issuing CA), server.key, ca.crt. Pass the root's
@@ -58,7 +59,7 @@ subjectKeyIdentifier=hash
 authorityKeyIdentifier=keyid
 EOF
     openssl x509 -req -in "$d/issuing.csr" -CA "$r/root.crt" -CAkey "$r/root.key" $(rootpass -passin) -set_serial "0x$(serial)" \
-        -sha256 -days 730 -extfile "$d/issuing.ext" -out "$d/issuing.crt"
+        -sha256 -days 1825 -extfile "$d/issuing.ext" -out "$d/issuing.crt"
     rm -f "$d/issuing.csr" "$d/issuing.ext"
     cp "$r/root.crt" "$d/root.crt"
     chmod 644 "$d/issuing.crt" "$d/root.crt"
@@ -90,6 +91,11 @@ keyUsage=critical,digitalSignature
 extendedKeyUsage=clientAuth"
         days=1095
     fi
+    # Never past the issuing CA (tls-and-srtp §3): a certificate outliving its issuer stops verifying.
+    end="$(openssl x509 -in "$i/issuing.crt" -noout -enddate | cut -d= -f2)"
+    left=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
+    [ "$left" -ge 1 ] || die "the issuing CA expires $end; make a new one (pki.sh issuing)"
+    [ "$days" -le "$left" ] || days="$left"
     need_new "$d/$base.key"
     newkey -out "$d/$base.key"
     openssl req -new -key "$d/$base.key" -subj "/O=ChalkPhone/CN=$cn" -out "$d/$base.csr"

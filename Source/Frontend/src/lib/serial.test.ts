@@ -70,4 +70,18 @@ describe('SetupSession', () => {
     const { s } = phone(() => null)
     await expect(s.ask('SHOW', 10)).rejects.toBeInstanceOf(SetupError)
   })
+
+  it('CSR: waits out log lines for the request; SET cert stores the certificate', async () => {
+    const { s, sent } = phone((cmd) =>
+      cmd === 'CSR' ? ['I (5) keygen', 'CSR MIIBcsr=='] : cmd.startsWith('SET cert ') ? ['OK'] : null,
+    )
+    await expect(s.csr()).resolves.toBe('MIIBcsr==')
+    await s.setCert('MIIBcert+/=')
+    expect(sent).toEqual(['CSR', 'SET cert MIIBcert+/='])
+  })
+
+  it('CSR: an old phone without it says so', async () => {
+    const { s } = phone(() => ['ERR unknown command'])
+    await expect(s.csr()).rejects.toThrow(/Certificate: the phone says: unknown command/)
+  })
 })

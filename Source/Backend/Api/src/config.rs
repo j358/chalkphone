@@ -127,6 +127,26 @@ pub fn url_host(url: &str) -> Option<String> {
 }
 
 #[derive(clap::Args, Debug, Clone)]
+pub struct CaArgs {
+    /// Directory holding the issuing CA as `scripts/pki.sh issuing` writes it: issuing.crt, issuing.key (readable
+    /// by this service only) and root.crt. Without issuing.crt there, phone certificates aren't signed.
+    #[arg(long, env = "ISSUING_CA_DIR")]
+    pub issuing_ca_dir: Option<std::path::PathBuf>,
+}
+
+impl CaArgs {
+    /// The issuing CA, or None when none is installed. A half-installed one is an error.
+    pub fn load(&self) -> anyhow::Result<Option<crate::pki::Ca>> {
+        let Some(dir) = &self.issuing_ca_dir else { return Ok(None) };
+        let (cert, key, root) = (dir.join("issuing.crt"), dir.join("issuing.key"), dir.join("root.crt"));
+        if !cert.exists() {
+            return Ok(None);
+        }
+        crate::pki::Ca::load(&cert, &key, &root).map(Some).with_context(|| format!("issuing CA in {}", dir.display()))
+    }
+}
+
+#[derive(clap::Args, Debug, Clone)]
 pub struct DialplanArgs {
     /// Password for chalkphone_dialplan, the read-only role the dialplan's lookups use (hex, 32-128 characters)
     #[arg(long, env = "DIALPLAN_DB_PASSWORD", hide_env_values = true)]

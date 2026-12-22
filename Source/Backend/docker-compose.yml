@@ -85,8 +85,11 @@ services:
       # Every account's transport and SRTP follow these, set again at each start (tls-and-srtp §1).
       SIP_MODE: ${SIP_MODE:-lan}
       SIP_SRTP: ${SIP_SRTP:-no}
+      # The issuing CA signs phones' certificates during setup (tls-and-srtp §3). Absent: phones get none.
+      ISSUING_CA_DIR: /run/secrets/issuing-ca
     volumes:
       - ./secrets/email_pepper:/run/secrets/email_pepper:ro
+      - ./secrets/issuing-ca:/run/secrets/issuing-ca:ro
     depends_on:
       dbmigrate:
         condition: service_completed_successfully

@@ -4,7 +4,7 @@
 >
 > **Decision basis:** [ADR-007 Internet‑facing servers behind mutual TLS](../../Decisions/ADR-007-internet-facing-mutual-tls.md)
 >
-> **Status:** partial. `scripts/pki.sh` makes the root CA, issuing CA, server and bench device certificates, and Asterisk's `SIP_TLS=mutual` mode loads them (5060 still open). Not yet: the server modes, SRTP, signing phones' certificates, disabling accounts.
+> **Status:** partial. Built on the server: `scripts/pki.sh`; the server modes (Asterisk transports and RTP range, accounts' transport and SRTP); turning accounts off; signing phones' certificate requests and the setup page's `CSR` and `SET cert` steps; the expiry warning. Not yet: the phone's side (key and request, certificate, verifying the server, SRTP), how the root reaches the phone, and an end‑to‑end test of internet mode.
 
 ## 1. Server modes
 

@@ -33,6 +33,7 @@ Emails are always prompted, never passed as arguments, so they stay out of shell
 | `STATIC_DIR` | serve | The built web app (`Source/Frontend/dist`). Paths outside `/api` serve its files, falling back to `index.html`. Unset: API only. The image sets it |
 | `SIP_REALM` | serve | Digest realm for md5 credentials, default `asterisk`. Never change it on a live server |
 | `SIP_MODE` | serve | `lan` (default) or `internet`. At each start every account is brought into line: internet means `transport-tls` and SRTP required; lan leaves the transport to each device ([tls-and-srtp §1](../../../Specifications/Design/backend/tls-and-srtp.md#1-server-modes)) |
+| `ISSUING_CA_DIR` | serve | Directory with `issuing.crt`, `issuing.key` and `root.crt` from `scripts/pki.sh issuing`. Signs phones' certificates (`POST /api/phones/{number}/certificate`). Without `issuing.crt`: no signing |
 | `SIP_SRTP` | serve | `yes` requires SRTP on every account in lan mode too. Default `no` |
 
 ## Quick try with curl

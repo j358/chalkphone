@@ -120,6 +120,27 @@ export class SetupSession {
     if (last !== 'OK') throw new SetupError(`${LABEL[key]}: ${reason(last)}`)
   }
 
+  /**
+   * Mutual TLS (device-setup.md §2): the phone makes a P-256 key pair, keeps the private key, and answers with a
+   * certificate request, base64 DER. Making the key can take a few seconds.
+   */
+  async csr(ms = 20000): Promise<string> {
+    this.lines = []
+    await this.send('CSR')
+    for (;;) {
+      const l = await this.nextLine(ms)
+      if (l === null) throw new SetupError('The phone didn’t answer CSR.')
+      if (l.startsWith('CSR ')) return l.slice(4).trim()
+      if (l.startsWith('ERR')) throw new SetupError(`Certificate: ${reason(l)}`)
+    }
+  }
+
+  /** Stores the phone's signed certificate, base64 DER (device-setup.md §2). */
+  async setCert(certificate: string) {
+    const last = (await this.ask(`SET cert ${certificate}`)).at(-1)!
+    if (last !== 'OK') throw new SetupError(`Certificate: ${reason(last)}`)
+  }
+
   async commit() {
     const last = (await this.ask('COMMIT')).at(-1)!
     if (last !== 'OK') throw new SetupError(reason(last))
