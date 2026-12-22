@@ -82,7 +82,10 @@ fi
 #           certificates and nothing for phones to verify
 #   mutual  DS-SEC-002: the certificate and CA list from /etc/asterisk-tls (made by scripts/pki.sh asterisk);
 #           a client without a certificate from the ChalkPhone CA fails in the handshake (FR-SEC-008)
-keys=/var/lib/asterisk/keys
+# Not /var/lib/asterisk/keys: res_crypto reads every .key there as one of its own RSA keys. Earlier images kept
+# these files there; remove those copies.
+keys=/var/lib/asterisk/tls
+rm -f /var/lib/asterisk/keys/sip-tls.crt /var/lib/asterisk/keys/sip-tls.key /var/lib/asterisk/keys/mtls-*
 case "$SIP_TLS" in
 yes)
     if [ ! -s "$keys/sip-tls.crt" ] || [ ! -s "$keys/sip-tls.key" ]; then
