@@ -432,3 +432,50 @@ async fn endpoints_follow_the_sip_mode() {
     accounts::sync_endpoints(&pool, &sip()).await.unwrap();
     assert_eq!(row(fresh.number).await, (None, "no".into(), "no".into()));
 }
+
+// Tests: DS-MGT-002 (data-model) [FR-CAL-002] (a database restored without its roles gets the dialplan role and grants back)
+#[tokio::test]
+async fn dialplan_role_is_remade_after_a_restore_without_roles() {
+    let Some(pool) = db().await else { return };
+    let args = crate::config::DialplanArgs { dialplan_db_password: Some("ab".repeat(24)) };
+    let exists = || async {
+        sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT r.rolcanlogin,
+                    has_table_privilege('chalkphone_dialplan', 'app.v_can_call', 'SELECT'),
+                    has_table_privilege('chalkphone_dialplan', 'app.accounts', 'SELECT')
+               FROM pg_roles r WHERE r.rolname = 'chalkphone_dialplan'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+    // What a plain pg_dump restore into a fresh server leaves: the migration marked as run, no role.
+    sqlx::query("DROP OWNED BY chalkphone_dialplan").execute(&pool).await.unwrap();
+    sqlx::query("DROP ROLE chalkphone_dialplan").execute(&pool).await.unwrap();
+    assert_eq!(exists().await, None);
+    crate::enable_dialplan_login(&pool, &args).await.unwrap();
+    assert_eq!(exists().await, Some((true, true, false)), "logs in, reads the views, not the tables");
+    crate::enable_dialplan_login(&pool, &args).await.unwrap(); // and again at the next start
+    assert_eq!(exists().await, Some((true, true, false)));
+}
+
+// Tests: DS-CAL-001 (dialplan) [FR-CAL-024] (the server side: a call whose audio stops is hung up, every endpoint has rtp_timeout 30)
+#[tokio::test]
+async fn every_endpoint_hangs_up_on_silent_media() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap();
+    let t: Option<i32> = sqlx::query_scalar("SELECT rtp_timeout FROM public.ps_endpoints WHERE id = $1")
+        .bind(&phone.number)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(t, Some(30));
+    let unset: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.ps_endpoints WHERE id IN (SELECT number FROM app.accounts) AND rtp_timeout IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unset, 0, "the migration set it on existing endpoints");
+}

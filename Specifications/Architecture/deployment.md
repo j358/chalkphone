@@ -54,7 +54,7 @@ parent app    ─┘   SRTP RTP range/udp               │   postgres  127.0.0.
                                                      └─ firewall: 5061/tcp, the RTP range/udp, SSH restricted
 ```
 
-- **Front door:** mutual TLS on 5061, no 5060, SRTP ([ADR-007](../Decisions/ADR-007-internet-facing-mutual-tls.md), [tls-and-srtp.md](../Design/backend/tls-and-srtp.md)). An internet‑facing server isn't on a home network ([FR-SEC-007](../Requirements/domain/security-and-privacy.md#2-exposure)).
+- **Front door:** mutual TLS on 5061, no 5060, SRTP ([ADR-007](../Decisions/ADR-007-internet-facing-mutual-tls.md), [tls-and-srtp.md](../Design/backend/tls-and-srtp.md)). An internet‑facing server shares no home network except through an isolated segment ([FR-SEC-007](../Requirements/domain/security-and-privacy.md#2-exposure), [tls-and-srtp §6](../Design/backend/tls-and-srtp.md#6-isolation-from-home-networks)).
 - **Behind 1:1 NAT:** set `SIP_EXTERNAL_ADDRESS` and `SIP_LOCAL_NET` in `.env`. The entrypoint renders them into the transports' `external_signaling_address`, `external_media_address` and `local_net`; without them Asterisk advertises its private address and calls have no audio.
 - **Connection reuse:** phones behind home routers can't accept inbound connections, so Asterisk sends incoming calls down the phone's own TLS connection (`rewrite_contact=yes`; the phone keeps it open).
 - **RTP range** (`RTP_START`, `RTP_END`) is sized for the server: each call through Asterisk uses two RTP/RTCP port pairs, so the default 100 ports carry only about 25 calls.

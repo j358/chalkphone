@@ -29,7 +29,14 @@ This specification defines how ChalkPhone keeps strangers off the service, kids'
 
 **[FR-SEC-006]** On a LAN‑only server, no ChalkPhone service answers requests from outside the home LAN. The only exceptions are those in [ADR-015](../../Decisions/ADR-015-lan-https-front-door.md): the certificate challenge on port 80 while a certificate is issued, and an HTTPS port that refuses every source but the home's own public address.
 
-**[FR-SEC-007]** An internet‑facing server makes nothing on a home network reachable from the internet.
+**[FR-SEC-007]** An internet‑facing server gives no path into any other network it shares. On a home network it runs in its own isolated segment, enforced by the network and not only by the server itself:
+
+- from the internet, only the server's own service ports are forwarded to it;
+- from the segment, the server reaches the internet and its gateway for DNS; the gateway's admin interface, if reachable, requires credentials and has remote management turned off;
+- the server can't open connections to any other device on that network, and no other device on it can reach the server, except through an authenticated remote‑administration channel (a VPN); no administration port is forwarded from the internet;
+- the server's own firewall also blocks other private addresses, as a second layer.
+
+A cloud host shares no home network, so only the first point applies. Verified by a reachability test before any port is forwarded, and again after network changes: from the server, connections to other private addresses fail except DNS to the gateway; from another device on the network, connections to the server fail; from outside, only the forwarded ports answer.
 
 **[FR-SEC-008]** An internet‑facing server accepts SIP only over TLS 1.2 or newer, and only from devices presenting a certificate issued by the ChalkPhone CA. A connection without one fails in the TLS handshake, before any SIP is read.
 
