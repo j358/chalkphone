@@ -3,7 +3,7 @@
 // over any byte stream, so it can be tested without a phone; `connectSerial` binds it to Web Serial.
 
 /** Every key the protocol knows. Unknown keys are refused by the phone. */
-export const KEYS = ['wifi_ssid', 'wifi_pass', 'sip_host', 'sip_port', 'sip_user', 'sip_pass', 'wifi_tx_dbm', 'keypad'] as const
+export const KEYS = ['wifi_ssid', 'wifi_pass', 'sip_host', 'sip_port', 'sip_tls', 'sip_user', 'sip_pass', 'wifi_tx_dbm', 'keypad'] as const
 export type Key = (typeof KEYS)[number]
 const SECRET = new Set<Key>(['wifi_pass', 'sip_pass'])
 
@@ -140,6 +140,7 @@ export const LABEL: Record<Key, string> = {
   wifi_pass: 'Wi‑Fi password',
   sip_host: 'Server address',
   sip_port: 'Server port',
+  sip_tls: 'Secure connection (TLS)',
   sip_user: 'Phone number',
   sip_pass: 'SIP password',
   wifi_tx_dbm: 'Wi‑Fi power',
@@ -154,10 +155,12 @@ function decode(v: string) {
   }
 }
 
+const KEY_WORD = new RegExp(`\\b(${KEYS.join('|')})\\b`, 'g')
+
 /** "ERR missing wifi_ssid" → "the phone says: missing Wi‑Fi name". */
 function reason(line: string) {
   const r = line.replace(/^ERR ?/, '') || 'error'
-  return `the phone says: ${r.replace(/\b(wifi_ssid|wifi_pass|sip_host|sip_port|sip_user|sip_pass|wifi_tx_dbm|keypad)\b/g, (k) => LABEL[k as Key])}`
+  return `the phone says: ${r.replace(KEY_WORD, (k) => LABEL[k as Key])}`
 }
 
 /** True for a password key; its value is never logged. */

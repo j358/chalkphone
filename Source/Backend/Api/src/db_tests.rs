@@ -25,7 +25,7 @@ async fn db() -> Option<PgPool> {
 }
 
 fn sip() -> SipArgs {
-    SipArgs { sip_realm: "asterisk".into(), sip_transport: "transport-udp".into(), sip_host: None, sip_port: 5060 }
+    SipArgs::test(crate::config::SipMode::Lan, false)
 }
 
 fn email() -> String {

@@ -58,7 +58,7 @@ export const Link = z.object({
 export type Link = z.infer<typeof Link>
 
 /** Where phones reach Asterisk; `host` is null when the server doesn't know (no SIP_HOST or PUBLIC_URL). */
-export const SipServer = z.object({ host: z.string().nullable(), port: z.number() })
+export const SipServer = z.object({ host: z.string().nullable(), port: z.number(), tls: z.boolean() })
 export type SipServer = z.infer<typeof SipServer>
 
 const SignedIn = z.object({ names_locked: z.boolean() })

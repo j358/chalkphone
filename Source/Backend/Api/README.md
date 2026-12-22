@@ -29,10 +29,11 @@ Emails are always prompted, never passed as arguments, so they stay out of shell
 | `PUBLIC_URL` | serve, household, parent | Base URL parents use, for links; `https://` turns on `Secure` cookies |
 | `LISTEN` | serve | Parents' listener, default `0.0.0.0:8095` |
 | `SIP_HOST` | serve | The address phones reach Asterisk on; the phone setup page writes it to phones. Unset: `PUBLIC_URL`'s host |
-| `SIP_PORT` | serve | Asterisk's SIP port as phones reach it (default 5060) |
+| `SIP_PORT` | serve | Asterisk's SIP port as phones reach it. Default 5061 in internet mode, else 5060 |
 | `STATIC_DIR` | serve | The built web app (`Source/Frontend/dist`). Paths outside `/api` serve its files, falling back to `index.html`. Unset: API only. The image sets it |
 | `SIP_REALM` | serve | Digest realm for md5 credentials, default `asterisk`. Never change it on a live server |
-| `SIP_TRANSPORT` | serve | Transport written on new endpoints, default `transport-udp` |
+| `SIP_MODE` | serve | `lan` (default) or `internet`. At each start every account is brought into line: internet means `transport-tls` and SRTP required; lan leaves the transport to each device ([tls-and-srtp §1](../../../Specifications/Design/backend/tls-and-srtp.md#1-server-modes)) |
+| `SIP_SRTP` | serve | `yes` requires SRTP on every account in lan mode too. Default `no` |
 
 ## Quick try with curl
 

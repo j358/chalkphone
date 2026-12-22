@@ -2,7 +2,8 @@
 #
 #   postgres   bridge network, published on 127.0.0.1:5433 only
 #   dbmigrate  one-off: creates/upgrades Asterisk's realtime tables, then exits
-#   asterisk   host network: SIP 5060 udp/tcp (and 5061 tls with SIP_TLS=yes), RTP 10000-10099/udp
+#   asterisk   host network. SIP_MODE=lan: SIP 5060 udp/tcp (and 5061 tls with SIP_TLS), RTP 10000-10099/udp;
+#              internet: SIP 5061 mutual TLS only, RTP 10000-19999/udp
 #   web        host network: the management service on LISTEN (profile "web")
 #
 # Images come from the registry (.github/workflows/images.yml), never built on the server: IMAGE_TAG pins the
@@ -51,8 +52,10 @@ services:
       # Only behind 1:1 NAT (a cloud host); empty on a LAN-only server. See .env.example.
       SIP_EXTERNAL_ADDRESS: ${SIP_EXTERNAL_ADDRESS:-}
       SIP_LOCAL_NET: ${SIP_LOCAL_NET:-}
-      # yes: also listen for SIP over TLS on 5061, self-signed (a phone TLS test); mutual: client certificates
-      # required, files from ./tls (scripts/pki.sh asterisk). See .env.example.
+      # lan or internet (tls-and-srtp §1); the web service reads it too. See .env.example.
+      SIP_MODE: ${SIP_MODE:-lan}
+      # lan mode: yes adds SIP over TLS on 5061, self-signed (a phone TLS test); mutual: client certificates
+      # required, files from ./tls (scripts/pki.sh asterisk). Internet mode is always mutual. See .env.example.
       SIP_TLS: ${SIP_TLS:-no}
     volumes:
       - ./Asterisk/conf:/etc/asterisk-src:ro
@@ -79,6 +82,9 @@ services:
       SIP_REALM: ${SIP_REALM:-asterisk}
       # Written to phones by the setup page; unset, the service uses PUBLIC_URL's host.
       SIP_HOST: ${SIP_HOST:-}
+      # Every account's transport and SRTP follow these, set again at each start (tls-and-srtp §1).
+      SIP_MODE: ${SIP_MODE:-lan}
+      SIP_SRTP: ${SIP_SRTP:-no}
     volumes:
       - ./secrets/email_pepper:/run/secrets/email_pepper:ro
     depends_on:

@@ -120,17 +120,38 @@ async fn write_realtime(
     .bind(crypto::md5_cred(number, &sip.sip_realm, password))
     .execute(&mut **tx)
     .await?;
-    // Caller ID carries the number only, never a name (FR-MGT-019).
-    sqlx::query(
+    // Caller ID carries the number only, never a name (FR-MGT-019). Transport and media encryption follow the
+    // server's mode (tls-and-srtp §1); the encryption literal comes from SipArgs, never from input.
+    sqlx::query(&format!(
         "INSERT INTO public.ps_endpoints (id, transport, aors, auth, context, disallow, allow, callerid,
-                                          direct_media, rtp_symmetric, force_rport, rewrite_contact)
-         VALUES ($1, $2, $1, $1, 'kidphone', 'all', 'g722,ulaw,alaw', '<' || $1 || '>', 'no', 'yes', 'yes', 'yes')",
-    )
+                                          direct_media, rtp_symmetric, force_rport, rewrite_contact,
+                                          media_encryption, media_encryption_optimistic)
+         VALUES ($1, $2, $1, $1, 'kidphone', 'all', 'g722,ulaw,alaw', '<' || $1 || '>', 'no', 'yes', 'yes', 'yes',
+                 '{}', 'no')",
+        sip.media_encryption()
+    ))
     .bind(number)
-    .bind(&sip.sip_transport)
+    .bind(sip.endpoint_transport())
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Brings every account's endpoint into line with the server's mode, so a mode change needs only a restart
+/// (tls-and-srtp §1). Returns how many endpoints changed.
+// Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-008, FR-SEC-010] (internet mode: every endpoint on TLS, SRTP required, never optimistic)
+pub async fn sync_endpoints(pool: &PgPool, sip: &SipArgs) -> sqlx::Result<u64> {
+    let enc = sip.media_encryption();
+    let n = sqlx::query(&format!(
+        "UPDATE public.ps_endpoints SET transport = $1, media_encryption = '{enc}', media_encryption_optimistic = 'no'
+          WHERE id IN (SELECT number FROM app.accounts)
+            AND (transport IS DISTINCT FROM $1 OR media_encryption IS DISTINCT FROM '{enc}'
+                 OR media_encryption_optimistic IS DISTINCT FROM 'no')"
+    ))
+    .bind(sip.endpoint_transport())
+    .execute(pool)
+    .await?;
+    Ok(n.rows_affected())
 }
 
 /// Adds a phone or contact with a fresh number. The account has no usable password until credentials are

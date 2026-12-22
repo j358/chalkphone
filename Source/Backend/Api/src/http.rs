@@ -343,9 +343,9 @@ async fn remove_link(State(st): State<AppState>, p: Parent, Path(id): Path<Strin
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Where phones reach Asterisk, for the phone setup page (device-setup.md §1).
+/// Where and how phones reach Asterisk, for the phone setup page (device-setup.md §1, tls-and-srtp §1).
 async fn sip_server(State(st): State<AppState>, _p: Parent) -> Json<serde_json::Value> {
-    Json(json!({ "host": st.sip.sip_host, "port": st.sip.sip_port }))
+    Json(json!({ "host": st.sip.sip_host, "port": st.sip.phone_port(), "tls": st.sip.phone_tls() }))
 }
 
 async fn list_names(State(st): State<AppState>, p: Parent) -> AppResult<Response> {
@@ -400,7 +400,7 @@ mod tests {
         let state = AppState {
             pool: PgPool::connect_lazy("postgres://localhost/none").unwrap(),
             pepper: Arc::new(Zeroizing::new([0u8; 32])),
-            sip: Arc::new(SipArgs { sip_realm: "asterisk".into(), sip_transport: "transport-udp".into(), sip_host: None, sip_port: 5060 }),
+            sip: Arc::new(SipArgs::test(crate::config::SipMode::Lan, false)),
             sessions: Arc::new(SessionStore::default()),
             secure_cookie: false,
         };

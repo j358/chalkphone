@@ -80,7 +80,11 @@ export function PhoneSetupPage() {
     setError(null)
     let plan
     try {
-      plan = planSetup(shown, { ...form, newLogin: form.newLogin || mustRenew }, number, { host: server.data.host, port: server.data.port })
+      plan = planSetup(shown, { ...form, newLogin: form.newLogin || mustRenew }, number, {
+        host: server.data.host,
+        port: server.data.port,
+        tls: server.data.tls,
+      })
     } catch (e) {
       setError(message(e))
       return

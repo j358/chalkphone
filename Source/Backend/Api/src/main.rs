@@ -193,6 +193,8 @@ async fn main() -> anyhow::Result<()> {
             if sip.sip_host.as_deref().is_none_or(str::is_empty) {
                 sip.sip_host = config::url_host(&site.public_url);
             }
+            let changed = accounts::sync_endpoints(&pool, &sip).await.context("matching accounts to SIP_MODE")?;
+            tracing::info!(mode = ?sip.sip_mode, srtp = sip.srtp(), changed, "SIP accounts follow the mode");
             let state = http::AppState {
                 pool,
                 pepper: Arc::new(pepper.load()?),
