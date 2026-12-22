@@ -27,4 +27,8 @@
 
 ## 3. Monitoring
 
-**Registration alert** ([FR-OPS-005](../../Requirements/domain/operations.md#3-monitoring)): every 5 minutes, compare `pjsip show contacts` (or the `ps_contacts` view) against the previous run. A phone that was registered and has been gone for 15 minutes sends a notification *(TBD: channel; e.g. ntfy or email)*. On a burstable cloud host, also watch its CPU credit.
+**Registration alert** ([FR-OPS-005](../../Requirements/domain/operations.md#3-monitoring)): Asterisk keeps registrations in `ps_contacts` (realtime, like accounts), and the web service watches them (`monitor.rs`).
+- A phone that was registered and has had no live registration for `ALERT_AFTER_SECONDS` (default 300) is reported once; a second message says when it's back. Turned‑off phones and phones not seen registered since the service started aren't reported.
+- Each message is one plain‑text line POSTed to `ALERT_URL` (an ntfy topic or any webhook; `ALERT_TOKEN` as a bearer token if needed), naming the phone's number only ([ADR-012](../../Decisions/ADR-012-minimal-account-data.md)). It's always logged too.
+- Timing: phones register for 5 minutes and the server caps any registration at 10, so a phone that goes quiet is reported within about `ALERT_AFTER_SECONDS` + 6 minutes, 11 by default.
+- The channel and its address are deploy config. On a burstable cloud host, also watch its CPU credit.

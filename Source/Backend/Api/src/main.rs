@@ -9,6 +9,7 @@ mod crypto;
 mod error;
 mod http;
 mod links;
+mod monitor;
 mod names;
 mod numbers;
 mod pki;
@@ -55,6 +56,8 @@ enum Command {
         site: SiteArgs,
         #[command(flatten)]
         serve: ServeArgs,
+        #[command(flatten)]
+        alert: monitor::AlertArgs,
     },
     /// Apply pending migrations to the app schema and exit
     Migrate {
@@ -203,7 +206,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match Cli::parse().command {
-        Command::Serve { db, dialplan, pepper, sip, ca, site, serve } => {
+        Command::Serve { db, dialplan, pepper, sip, ca, site, serve, alert } => {
             let pool = connect(&db).await?;
             MIGRATOR.run(&pool).await.context("running migrations")?;
             enable_dialplan_login(&pool, &dialplan).await?;
@@ -221,6 +224,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => {}
             }
+            tokio::spawn(monitor::run(pool.clone(), alert));
             let state = http::AppState {
                 pool,
                 ca: ca.map(Arc::new),

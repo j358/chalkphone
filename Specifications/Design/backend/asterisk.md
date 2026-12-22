@@ -18,7 +18,7 @@ Asterisk is the SIP registrar and call router. It reads accounts from Postgres o
 
 `sorcery.conf` + `extconfig.conf` map `ps_endpoints`, `ps_auths`, `ps_aors` and `ps_endpoint_id_ips` to ODBC (DSN `chalkphone` → Postgres on `127.0.0.1:5433`, class `asterisk`, the owner login). The dialplan's lookups use a second class, `dialplan`, with a read‑only login (§4). Accounts are read when needed, so the management app's writes take effect immediately ([FR-MGT-008](../../Requirements/domain/management.md#3-allow-lists-hotline-and-speed-dials)).
 
-Endpoint defaults written per account: `context=kidphone` (pinned, [ADR-010](../../Decisions/ADR-010-rename-to-chalkphone.md)), `allow=g722,ulaw,alaw`, `direct_media=no`, `rtp_symmetric`, `force_rport`, `rewrite_contact` all `yes`; AOR `max_contacts=1`, `remove_existing=yes`, `qualify_frequency=30`.
+Endpoint defaults written per account: `context=kidphone` (pinned, [ADR-010](../../Decisions/ADR-010-rename-to-chalkphone.md)), `allow=g722,ulaw,alaw`, `direct_media=no`, `rtp_symmetric`, `force_rport`, `rewrite_contact` all `yes`; AOR `max_contacts=1`, `remove_existing=yes`, `qualify_frequency=30`, `maximum_expiration=600`. Registrations (contacts) are realtime too, in `ps_contacts`, for the registration alert ([operations](operations.md)).
 
 ## 3. Access control
 

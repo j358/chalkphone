@@ -8,7 +8,8 @@ Checks a server in `SIP_MODE=internet` against the verification plan in [tls-and
 - the right certificate with the wrong password is still refused;
 - phones get their certificates from the setup endpoint and register over mutual TLS;
 - a call without SRTP is refused before it reaches anyone, and a call with SRTP connects with SRTP on both legs;
-- a turned-off account can't register or be called, and registers again once turned on.
+- a turned-off account can't register or be called, and registers again once turned on;
+- a phone that stops registering is reported to the alert URL, and again when it's back (FR-OPS-005).
 
 ```sh
 Tests/integration/internet-mode/run.sh            # images for this checkout's commit

@@ -109,7 +109,8 @@ async fn write_realtime(
 ) -> sqlx::Result<()> {
     // Enum-typed columns take SQL literals, so the Asterisk ENUM type names never appear here.
     sqlx::query(
-        "INSERT INTO public.ps_aors (id, max_contacts, remove_existing, qualify_frequency) VALUES ($1, 1, 'yes', 30)",
+        "INSERT INTO public.ps_aors (id, max_contacts, remove_existing, qualify_frequency, maximum_expiration)
+         VALUES ($1, 1, 'yes', 30, 600)",
     )
     .bind(number)
     .execute(&mut **tx)

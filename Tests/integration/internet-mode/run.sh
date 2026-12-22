@@ -38,6 +38,9 @@ SIP_MODE=internet
 SIP_HOST=localhost
 PUBLIC_URL=http://127.0.0.1:8095
 WEB_LISTEN=127.0.0.1:8095
+# The registration alert goes to e2e.py's listener, after 4 s instead of 5 minutes.
+ALERT_URL=http://127.0.0.1:8099/alert
+ALERT_AFTER_SECONDS=4
 ENV
 echo "== images $tag"
 dc build -q netns
