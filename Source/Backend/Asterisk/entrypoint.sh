@@ -7,14 +7,12 @@ set -eu
 : "${DIALPLAN_DB_PASSWORD:?DIALPLAN_DB_PASSWORD must be set (openssl rand -hex 24)}"
 
 # SIP_MODE (tls-and-srtp §1): lan (default) keeps 5060 and makes TLS optional; internet means mutual TLS on 5061
-# only, no 5060, and the wide RTP range. The web service sets every account's transport and SRTP from the same
-# variable.
+# only and no 5060. The web service sets every account's transport and SRTP from the same variable.
 SIP_MODE="${SIP_MODE:-lan}"
 SIP_TLS="${SIP_TLS:-no}"
 case "$SIP_MODE" in
-lan) RTP_END=10099 ;;
+lan) ;;
 internet)
-    RTP_END=19999
     case "$SIP_TLS" in
         no|mutual) SIP_TLS=mutual ;;
         *) echo "entrypoint: SIP_MODE=internet needs SIP_TLS=mutual (or unset), not $SIP_TLS" >&2; exit 1 ;;
@@ -22,10 +20,20 @@ internet)
     ;;
 *) echo "entrypoint: SIP_MODE must be lan or internet" >&2; exit 1 ;;
 esac
-export RTP_END
+# RTP ports (deployment config, the same in both modes): size them for the site's calls and its forwards. Each call
+# through Asterisk uses two RTP/RTCP port pairs, so 100 ports carry about 25 calls.
+RTP_START="${RTP_START:-10000}"
+RTP_END="${RTP_END:-10099}"
+case "$RTP_START$RTP_END" in
+    *[!0-9]*|'') echo "entrypoint: RTP_START and RTP_END must be port numbers" >&2; exit 1 ;;
+esac
+if [ "$RTP_START" -lt 1024 ] || [ "$RTP_END" -gt 65535 ] || [ $((RTP_END - RTP_START)) -lt 3 ]; then
+    echo "entrypoint: RTP range $RTP_START-$RTP_END must lie in 1024-65535 and hold at least 4 ports" >&2; exit 1
+fi
+export RTP_START RTP_END
 
 for f in /etc/asterisk-src/*.conf; do
-    envsubst '${DB_PASSWORD} ${DIALPLAN_DB_PASSWORD} ${RTP_END}' < "$f" > "/etc/asterisk/$(basename "$f")"
+    envsubst '${DB_PASSWORD} ${DIALPLAN_DB_PASSWORD} ${RTP_START} ${RTP_END}' < "$f" > "/etc/asterisk/$(basename "$f")"
 done
 
 # Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-009] (internet mode writes no 5060 transport)

@@ -12,7 +12,7 @@ Asterisk is the SIP registrar and call router. It reads accounts from Postgres o
 - **`dbmigrate`** (a one‑off build target in the same Dockerfile) runs Asterisk's own alembic scripts from the same source tree, so the realtime schema always matches the Asterisk version.
 - **Config rendering:** `conf/` is mounted read‑only; `entrypoint.sh` renders it into `/etc/asterisk`, substituting `${DB_PASSWORD}`. Config changes take effect with `docker compose restart asterisk`.
 - **Host networking**, so SIP messages carry the host's real address.
-- **RTP** 10000–10099. Widen to 10000–19999 on an internet‑facing server ([deployment §3](../../Architecture/deployment.md#3-internet-facing)).
+- **RTP** on `RTP_START`–`RTP_END`, default 10000–10099 (about 25 calls). The range is deployment config: size it for the server's calls and open the same range ([deployment §3](../../Architecture/deployment.md#3-internet-facing)).
 
 ## 2. Realtime
 

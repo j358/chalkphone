@@ -48,16 +48,16 @@ ssh <user>@<host> 'cd ~/kidphone && docker compose pull && docker compose up -d'
 
 ```
 phone (ESP32) ─┐   TLS 5061, client cert            ┌─ server (Docker)
-               ├──────────────────────────────────▶ │   asterisk  host net: TLS 5061, SRTP 10000–19999/udp
-parent app    ─┘   SRTP 10000–19999/udp             │   postgres  127.0.0.1 only
+               ├──────────────────────────────────▶ │   asterisk  host net: TLS 5061, SRTP on the RTP range/udp
+parent app    ─┘   SRTP RTP range/udp               │   postgres  127.0.0.1 only
                                                      │   web app   not public at first (SSH tunnel)
-                                                     └─ firewall: 5061/tcp, 10000–19999/udp, SSH restricted
+                                                     └─ firewall: 5061/tcp, the RTP range/udp, SSH restricted
 ```
 
 - **Front door:** mutual TLS on 5061, no 5060, SRTP ([ADR-007](../Decisions/ADR-007-internet-facing-mutual-tls.md), [tls-and-srtp.md](../Design/backend/tls-and-srtp.md)). An internet‑facing server isn't on a home network ([FR-SEC-007](../Requirements/domain/security-and-privacy.md#2-exposure)).
 - **Behind 1:1 NAT:** set `SIP_EXTERNAL_ADDRESS` and `SIP_LOCAL_NET` in `.env`. The entrypoint renders them into the transports' `external_signaling_address`, `external_media_address` and `local_net`; without them Asterisk advertises its private address and calls have no audio.
 - **Connection reuse:** phones behind home routers can't accept inbound connections, so Asterisk sends incoming calls down the phone's own TLS connection (`rewrite_contact=yes`; the phone keeps it open).
-- **RTP range** widens to 10000–19999. Each call through Asterisk uses two RTP/RTCP port pairs, so 100 ports is only about 25 calls.
+- **RTP range** (`RTP_START`, `RTP_END`) is sized for the server: each call through Asterisk uses two RTP/RTCP port pairs, so the default 100 ports carry only about 25 calls.
 - **Backups** leave the host ([operations §1](../Design/backend/operations.md#1-backups)).
 
 ## 4. Capacity
