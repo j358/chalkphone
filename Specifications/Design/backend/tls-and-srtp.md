@@ -61,9 +61,17 @@ The only revocation there is, so it ships with mutual TLS ([FR-SEC-004](../../Re
 - **What lingers:** the current registration lapses at its expiry, and an open TLS connection stays up, but every request on it is refused. Asterisk can't close one inbound connection.
 - Re‑enabling needs no new credentials or certificate.
 
-## 6. Nothing at home
+## 6. Isolation from home networks
 
-An internet‑facing server runs off the home network, and nothing at home is forwarded to it ([FR-SEC-007](../../Requirements/domain/security-and-privacy.md#2-exposure)). A server that has to run at home and be reachable needs its own ADR: at the least an isolated network segment, with WireGuard as the only forwarded port.
+An internet‑facing server shares no network with household devices except through an isolated segment ([FR-SEC-007](../../Requirements/domain/security-and-privacy.md#2-exposure)). A server off the home network (a cloud host) meets this by default. One on a home network meets it only with an isolated segment enforced by the network, only the service ports forwarded, administration only over a VPN, and the server's own firewall as a second layer. Before any port is forwarded there:
+
+- the server runs in internet mode (mutual TLS and SRTP);
+- only 5061, the RTP range and the HTTPS front door are forwarded;
+- the gateway is hardened: admin credentials set, remote management off, current firmware;
+- the server follows its public address when it changes, since home connections often have dynamic addresses;
+- its clock is synced before TLS services start (small boards often have no real‑time clock).
+
+Accepted risks: the home connection and power are a single point of failure for every household on the server, upload bandwidth is shared with the home, and the isolation is only as good as the router's implementation, hence the reachability test. A separate firewall device in front of the server is an equivalent, stronger way to isolate it.
 
 ## 7. Verification plan
 
