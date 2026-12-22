@@ -1118,7 +1118,7 @@
       "DS-SEC-002"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-005": {
     "title": "Database and ARI accept connections only from the server itself",
@@ -1173,7 +1173,7 @@
       "DS-SEC-002"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-009": {
     "title": "Internet-facing server: no SIP listener on port 5060",
@@ -1186,7 +1186,7 @@
       "DS-SEC-002"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-020": {
     "title": "Admin pages on their own listener, loopback-only by default",
@@ -1214,7 +1214,7 @@
       "DS-SEC-002"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-011": {
     "title": "Server accepts call audio only from the call's negotiated endpoints",

@@ -4,7 +4,7 @@
 >
 > **Decision basis:** [ADR-007 Internet‑facing servers behind mutual TLS](../../Decisions/ADR-007-internet-facing-mutual-tls.md)
 >
-> **Status:** partial. Built on the server: `scripts/pki.sh`; the server modes (Asterisk transports and RTP range, accounts' transport and SRTP); turning accounts off; signing phones' certificate requests and the setup page's `CSR` and `SET cert` steps; the expiry warning. Not yet: the phone's side (key and request, certificate, verifying the server, SRTP), how the root reaches the phone, and an end‑to‑end test of internet mode.
+> **Status:** partial. Built on the server: `scripts/pki.sh`; the server modes (Asterisk transports and RTP range, accounts' transport and SRTP); turning accounts off; signing phones' certificate requests and the setup page's `CSR` and `SET cert` steps; the expiry warning. Tested end to end in internet mode by [`Tests/integration/internet-mode`](../../../Tests/integration/internet-mode/README.md), which passes on arm64. Not yet: the phone's side (key and request, certificate, verifying the server, SRTP), and a test that media from anyone but the negotiated source is dropped ([FR-SEC-011](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls)).
 
 ## 1. Server modes
 
