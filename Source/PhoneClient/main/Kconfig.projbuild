@@ -32,7 +32,7 @@ menu "ChalkPhone"
         select ESP_TLS_SKIP_SERVER_CERT_VERIFY
         help
             For a test server with a self-signed certificate. Without it, the server's certificate is
-            checked against the bundle of public CAs. Phase 2 replaces this with the deployment's own CA.
+            checked against the bundle of public CAs, until the phone checks it against the ChalkPhone root (SET ca).
 
     config CHALKPHONE_SIP_TRACE
         bool "Log every SIP message"
@@ -80,7 +80,7 @@ menu "ChalkPhone"
             select ESP_TLS_INSECURE if !CHALKPHONE_TLS_SPIKE_VERIFY
             select ESP_TLS_SKIP_SERVER_CERT_VERIFY if !CHALKPHONE_TLS_SPIKE_VERIFY
             help
-                Measures what phase 2's SIP over TLS costs in internal RAM with PSRAM off. Without
+                Measures what SIP over TLS costs in internal RAM with PSRAM off. Without
                 "verify", the server's certificate is NOT checked: never ship a build with this on.
 
         config CHALKPHONE_TLS_SPIKE_HOST

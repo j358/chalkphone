@@ -58,12 +58,12 @@ Call states: `IDLE`, `RINGING` (incoming), `CALLING` (outgoing, far end not ring
 For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-facing-mutual-tls.md)). Item 1 is built (setup key `sip_tls`; the server certificate isn't checked yet, a test-build option `CHALKPHONE_SIP_TLS_INSECURE`); the rest is not built yet:
 
 1. **SIP over TLS over TCP** with `esp-tls`/mbedTLS: frame messages by `Content-Length`, reconnect with backoff and re‑register after every reconnect, `transport=tls` in `Via` and `Contact`.
-2. **Client certificate** (ECDSA P‑256) and key from NVS ([FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure)). Verify the server against ISRG Root X1/X2 and check the hostname.
+2. **Client certificate** (ECDSA P‑256) and key from NVS ([FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure)). Verify the server against the ChalkPhone root (`SET ca`) and check the hostname ([tls-and-srtp §3](../backend/tls-and-srtp.md#3-pki)); the key and certificate come from `CSR` and `SET cert` at setup ([device-setup](device-setup.md)).
 3. **SNTP before the first TLS connection**, because certificate checks need the date.
 4. **CRLF keepalive** every ~30 s (RFC 5626) to hold the home router's NAT mapping and the connection.
 5. **Settings in NVS:** server hostname, port, account, password, certificate ([FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity)).
 6. **SRTP (SDES)**, AES_CM_128_HMAC_SHA1_80, on the S3's AES/SHA hardware ([FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls)).
-7. **Memory:** enabling PSRAM breaks keypad layout 1 (its pins 35–37 are the PSRAM bus; [board §3](../../Architecture/hardware/board.md#3-keypad-wiring)), so TLS has to fit in internal RAM or those phones get rewired. **Measured 2026‑11‑21** with the TLS spike (`spike.c`, menuconfig → ChalkPhone → Spikes) on phone 1, PSRAM off, mbedTLS defaults (16 KB in, 4 KB out record buffers, no dynamic buffers), TLS 1.2 ECDHE‑ECDSA P‑256 to the POC's 5061, server not verified, no client certificate:
+7. **Memory:** enabling PSRAM breaks keypad layout 1 (its pins 35–37 are the PSRAM bus; [board §3](../../Architecture/hardware/board.md#3-keypad-wiring)), so TLS has to fit in internal RAM or those phones get rewired. **Measured 2026‑11‑21** with the TLS spike (`spike.c`, menuconfig → ChalkPhone → Spikes) on phone 1, PSRAM off, mbedTLS defaults (16 KB in, 4 KB out record buffers, no dynamic buffers), TLS 1.2 ECDHE‑ECDSA P‑256 to a test server's 5061, server not verified, no client certificate:
 
    | Internal RAM | Free | Lowest since boot | Largest block |
    |---|---|---|---|

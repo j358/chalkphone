@@ -50,7 +50,7 @@
 static const char *TAG = "chalkphone";
 
 #if CHALKPHONE_HAVE_SECRETS     // set by main/CMakeLists.txt when secrets.h exists
-#include "secrets.h"            // stage 1 and test handsets: settings compiled in, used until a phone is set up
+#include "secrets.h"            // test handsets: settings compiled in, used until a phone is set up
 #define HAVE_SECRETS 1
 #endif
 
@@ -411,7 +411,7 @@ static const char *bench(const char *cmd, const char *arg)
 #endif
 
 #ifdef HAVE_SECRETS
-/* Stage 1 fallback, for a phone that hasn't been set up: the board's Wi-Fi MAC picks its SIP account,
+/* Fallback for a test handset that hasn't been set up: the board's Wi-Fi MAC picks its SIP account,
  * Wi-Fi transmit power, keypad wiring and optionally its own server from SIP_ACCOUNTS in secrets.h. A
  * board that isn't listed uses SIP_USER / SIP_PASSWORD and keypad layout 0. A tx_dbm of 0 means
  * CONFIG_CHALKPHONE_WIFI_TX_DBM; no server means CONFIG_CHALKPHONE_SIP_SERVER. False when there's no

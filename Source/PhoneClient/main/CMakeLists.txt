@@ -6,7 +6,7 @@ idf_component_register(
     REQUIRES esp_wifi esp_netif esp_event nvs_flash esp_timer esp_rom lwip usb esp_driver_gpio esp_driver_uart esp_app_format esp-tls mbedtls
 )
 
-# secrets.h is optional (stage 1 settings compiled in). Decided here, not with __has_include in the source:
+# secrets.h is optional (settings compiled in, for test handsets). Decided here, not with __has_include in the source:
 # ccache doesn't see a header appear or vanish, and would hand back the other build's object. A define
 # changes the compiler command line, which ccache does hash. Watching the directory re-runs this check
 # when the file is added or removed.

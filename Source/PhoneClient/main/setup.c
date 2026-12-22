@@ -233,7 +233,7 @@ static void cmd_set(phone_settings_t *staged, char *args)
         val = args + strlen(args);      // no value: clear the key
     }
     if (strcmp(args, "cert") == 0) {
-        reply("ERR cert: not supported until phase 2");
+        reply("ERR cert: not supported yet");
         return;
     }
     const key_def_t *k = NULL;
@@ -338,7 +338,7 @@ static void handle(char *line, phone_settings_t *staged)
             restart_after_reply();
         }
     } else if (strcasecmp(line, "CSR") == 0) {
-        reply("ERR CSR: not supported until phase 2");
+        reply("ERR CSR: not supported yet");
     } else {
         reply("ERR unknown command %s", line);
     }

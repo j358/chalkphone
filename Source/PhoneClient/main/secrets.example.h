@@ -1,5 +1,5 @@
 /*
- * Optional, for stage 1 and test handsets: copy to secrets.h (gitignored) and fill in. A phone uses these
+ * Optional, for test handsets: copy to secrets.h (gitignored) and fill in. A phone uses these
  * only until it is set up over USB serial (setup.h, Tools/phone_setup.py); without secrets.h the image
  * builds anyway, and a phone with no stored settings waits for setup.
  * The SIP account is created on the server with: scripts/account.sh add 101 "ChalkPhone 1"

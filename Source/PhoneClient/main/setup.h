@@ -10,7 +10,7 @@
  *   COMMIT                 -> OK, then restart      | ERR missing <key>
  *   ABORT                  -> OK                    (drops the staged settings, resumes the log)
  *   CLEAR                  -> OK, then restart      (erases the settings; keeps the redial number)
- *   CSR, SET cert          -> ERR                   (phase 2)
+ *   CSR, SET cert          -> ERR                   (not built yet)
  *
  * A session starts from the stored settings, so SET only needs the keys that change. It closes after
  * 2 minutes without a command.
