@@ -69,6 +69,14 @@ for i in $(seq 60); do
     sleep 2
 done
 
+# Asterisk must reach the database (res_odbc), or nothing registers and every check below fails for that reason.
+for i in $(seq 15); do
+    dc exec -T asterisk asterisk -rx "odbc show" 2>/dev/null | grep -q "active connections: [1-9]" && break
+    [ "$i" = 15 ] && { echo "FAIL  Asterisk has no database connection (odbc show):"; dc exec -T asterisk asterisk -rx "odbc show"; exit 1; }
+    sleep 2
+done
+echo "PASS  Asterisk is connected to the database"
+
 echo "== seed"
 email="e2e-$(openssl rand -hex 4)@example.org"
 code="$(printf '%s\n' "$email" | dc exec -T web chalkphone household add 2>/dev/null | sed -n 's/^ *or code: //p')"

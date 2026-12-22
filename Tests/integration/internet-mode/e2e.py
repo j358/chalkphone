@@ -53,7 +53,9 @@ class Api:
         try:
             with self.op.open(req, timeout=15) as r:
                 text = r.read()
-                return r.status, json.loads(text) if text else None
+                if text and r.headers.get_content_type() == "application/json":
+                    return r.status, json.loads(text)
+                return r.status, text.decode(errors="replace") or None
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode(errors="replace")
 
