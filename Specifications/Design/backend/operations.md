@@ -2,7 +2,7 @@
 
 > **Realises:** [FR-OPS-001 to FR-OPS-005](../../Requirements/domain/operations.md)
 >
-> **Status:** partial. Backups and the restore drill run on a test server, from scripts kept with the deploy configuration (outside this repo); no off‑server copy yet. The registration alert is built (§3). Provisioning (§2) isn't.
+> **Status:** partial. Backups and the restore drill run on a test server, from scripts kept with the deploy configuration (outside this repo); no off‑server copy yet. The registration alert is built and passes the internet‑mode end‑to‑end test (§3). Provisioning (§2) isn't.
 
 ## 1. Backups
 
