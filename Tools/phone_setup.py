@@ -24,6 +24,7 @@ SETTINGS = [  # (option, protocol key)
     ("sip_port", "sip_port"),
     ("user", "sip_user"),
     ("sip_pass", "sip_pass"),
+    ("tls", "sip_tls"),
     ("tx_dbm", "wifi_tx_dbm"),
     ("keypad", "keypad"),
 ]
@@ -87,6 +88,7 @@ def main() -> int:
     ap.add_argument("--port", dest="sip_port", type=int, help="SIP server port (default 5060)")
     ap.add_argument("--user", help="SIP account (the phone's number)")
     ap.add_argument("--sip-pass", dest="sip_pass", nargs="?", const=ASK, help="no value: ask")
+    ap.add_argument("--tls", type=int, choices=(0, 1), help="1: SIP over TLS (port 5061 unless --port); 0: UDP")
     ap.add_argument("--tx-dbm", dest="tx_dbm", type=int, help="Wi-Fi transmit power, 2-20")
     ap.add_argument("--keypad", type=int, help="keypad wiring layout (keypad.h)")
     ap.add_argument("--show", action="store_true", help="print the settings (passwords as *) and stop")

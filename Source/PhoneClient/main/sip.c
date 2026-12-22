@@ -17,6 +17,16 @@
 #include "sip_msg.h"
 #include "sip.h"
 
+#include <fcntl.h>
+#include "esp_tls.h"
+#include "mbedtls/ssl.h"
+#if CONFIG_CHALKPHONE_SIP_TLS_INSECURE
+#define TLS_CERT_NOTE   ", server certificate NOT checked"
+#else
+#include "esp_crt_bundle.h"
+#define TLS_CERT_NOTE   ""
+#endif
+
 static const char *TAG = "sip";
 
 #define SIP_BUF         4096                // an INVITE with SDP is ~1.2 KB; leave room
@@ -29,6 +39,8 @@ static const char *TAG = "sip";
 #define RING_TIMEOUT_MS 90000               // the server cancels long before this; a safety net
 #define OUT_RING_TIMEOUT_MS 120000          // outgoing: cancel if still unanswered (Asterisk's Dial gives up at 30 s)
 #define LOOP_MAX_WAIT_MS 100                // poll the event queue at least this often
+#define TLS_CONNECT_MS  10000
+#define TLS_WRITE_MS    2000                // give up on a stalled TLS write
 #define USER_AGENT      "User-Agent: ChalkPhone/0.2\r\n"
 #define ALLOW           "Allow: INVITE, ACK, BYE, CANCEL, OPTIONS\r\n"
 
@@ -54,7 +66,12 @@ static sip_config_t s_cfg;
 static QueueHandle_t s_evq;
 static sip_state_t s_state = SIP_OFFLINE;
 
-static int s_sock = -1;
+static int s_sock = -1;                     // UDP (always bound; the only transport unless s_cfg.tls)
+static esp_tls_t *s_tls;                    // TLS: the one connection to the server, all SIP goes over it
+static int s_tls_fd = -1;
+static int s_tls_port;                      // our end of it, for Via and Contact
+static char s_rx[2 * SIP_BUF + 1];          // TLS: bytes received, not yet a whole message
+static int s_rx_len;
 static struct sockaddr_in s_server;
 static bool s_net_up;
 static char s_local_ip[16];
@@ -161,10 +178,50 @@ static void trace(const char *dir, const char *msg, int len)
 #endif
 }
 
+static const char *tp(void)
+{
+    return s_cfg.tls ? "TLS" : "UDP";
+}
+
+static int local_port(void)
+{
+    return s_cfg.tls ? s_tls_port : s_cfg.local_port;
+}
+
+static const char *contact_params(void)
+{
+    return s_cfg.tls ? ";transport=tls" : "";     // so the server sends requests back down our connection
+}
+
+static void tls_drop(const char *why);
+
+/* TLS: write all of it, or drop the connection (registration then starts over on a new one). */
+static void tls_send(const char *msg, int len)
+{
+    if (!s_tls) {
+        ESP_LOGW(TAG, "No TLS connection: message not sent");
+        return;
+    }
+    int64_t until = now_ms() + TLS_WRITE_MS;
+    for (int done = 0; done < len;) {
+        int n = esp_tls_conn_write(s_tls, msg + done, len - done);
+        if (n > 0) {
+            done += n;
+        } else if ((n == ESP_TLS_ERR_SSL_WANT_WRITE || n == ESP_TLS_ERR_SSL_WANT_READ) && now_ms() < until) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        } else {
+            tls_drop("write failed");
+            return;
+        }
+    }
+}
+
 static void send_raw(const char *msg, int len, const struct sockaddr_in *to)
 {
     trace("send", msg, len);
-    if (sendto(s_sock, msg, len, 0, (const struct sockaddr *)to, sizeof(*to)) < 0) {
+    if (s_cfg.tls) {
+        tls_send(msg, len);     // everything goes to the server, whatever `to` says
+    } else if (sendto(s_sock, msg, len, 0, (const struct sockaddr *)to, sizeof(*to)) < 0) {
         ESP_LOGW(TAG, "sendto failed: errno %d", errno);
     }
 }
@@ -177,7 +234,7 @@ static void ctx_start(client_tx_t *t, const struct sockaddr_in *to)
     t->to = *to;
     t->started = now_ms();
     t->interval = T1_MS;
-    t->next_tx = t->started + T1_MS;
+    t->next_tx = t->started + (s_cfg.tls ? TIMER_F_MS : T1_MS);    // TLS is reliable: only Timer F
     send_raw(t->msg, t->len, to);
 }
 
@@ -233,25 +290,25 @@ static void send_register(const char *auth_line)
     s_reg_with_auth = auth_line != NULL;
     s_reg.len = snprintf(s_reg.msg, sizeof(s_reg.msg),
         "REGISTER sip:%s SIP/2.0\r\n"
-        "Via: SIP/2.0/UDP %s:%d;branch=z9hG4bK%s;rport\r\n"
+        "Via: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\r\n"
         "Max-Forwards: 70\r\n"
         "From: <sip:%s@%s>;tag=%s\r\n"
         "To: <sip:%s@%s>\r\n"
         "Call-ID: %s\r\n"
         "CSeq: %lu REGISTER\r\n"
-        "Contact: <sip:%s@%s:%d>\r\n"
+        "Contact: <sip:%s@%s:%d%s>\r\n"
         "Expires: %d\r\n"
         "%s"
         ALLOW
         USER_AGENT
         "Content-Length: 0\r\n\r\n",
         s_cfg.server,
-        s_local_ip, s_cfg.local_port, branch,
+        tp(), s_local_ip, local_port(), branch,
         s_cfg.user, s_cfg.server, s_from_tag,
         s_cfg.user, s_cfg.server,
         s_call_id,
         s_reg.cseq,
-        s_cfg.user, s_local_ip, s_cfg.local_port,
+        s_cfg.user, s_local_ip, local_port(), contact_params(),
         s_cfg.expires,
         auth_line ? auth_line : "");
     ctx_start(&s_reg, &s_server);
@@ -590,7 +647,7 @@ static void respond_200_sdp(void)
 {
     char sdp[512], extra[160];
     our_sdp(sdp, sizeof(sdp));
-    snprintf(extra, sizeof(extra), "Contact: <sip:%s@%s:%d>\r\n" ALLOW, s_cfg.user, s_local_ip, s_cfg.local_port);
+    snprintf(extra, sizeof(extra), "Contact: <sip:%s@%s:%d%s>\r\n" ALLOW, s_cfg.user, s_local_ip, local_port(), contact_params());
     ist_respond(200, "OK", extra, sdp);
 }
 
@@ -749,7 +806,7 @@ static void send_bye(void)
     s_bye.cseq = ++s_call.local_cseq;
     s_bye.len = snprintf(s_bye.msg, sizeof(s_bye.msg),
         "BYE %s SIP/2.0\r\n"
-        "Via: SIP/2.0/UDP %s:%d;branch=z9hG4bK%s;rport\r\n"
+        "Via: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\r\n"
         "Max-Forwards: 70\r\n"
         "%s"
         "From: %s\r\n"
@@ -759,7 +816,7 @@ static void send_bye(void)
         USER_AGENT
         "Content-Length: 0\r\n\r\n",
         s_call.remote_target[0] ? s_call.remote_target : s_cfg.server,
-        s_local_ip, s_cfg.local_port, branch,
+        tp(), s_local_ip, local_port(), branch,
         s_call.routes,
         s_call.local_hdr,
         s_call.remote_hdr,
@@ -781,25 +838,25 @@ static void send_invite(const char *auth_line)
     s_inv.cseq = s_out.cseq;
     s_inv.len = snprintf(s_inv.msg, sizeof(s_inv.msg),
         "INVITE %s SIP/2.0\r\n"
-        "Via: SIP/2.0/UDP %s:%d;branch=z9hG4bK%s;rport\r\n"
+        "Via: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\r\n"
         "Max-Forwards: 70\r\n"
         "From: %s\r\n"
         "To: %s\r\n"
         "Call-ID: %s\r\n"
         "CSeq: %lu INVITE\r\n"
-        "Contact: <sip:%s@%s:%d>\r\n"
+        "Contact: <sip:%s@%s:%d%s>\r\n"
         "%s"
         ALLOW
         USER_AGENT
         "Content-Type: application/sdp\r\n"
         "Content-Length: %d\r\n\r\n%s",
         s_out.uri,
-        s_local_ip, s_cfg.local_port, s_out.branch,
+        tp(), s_local_ip, local_port(), s_out.branch,
         s_out.from_hdr,
         s_out.to_hdr,
         s_out.call_id,
         s_out.cseq,
-        s_cfg.user, s_local_ip, s_cfg.local_port,
+        s_cfg.user, s_local_ip, local_port(), contact_params(),
         auth_line ? auth_line : "",
         (int)strlen(sdp), sdp);
     ctx_start(&s_inv, &s_server);
@@ -812,7 +869,7 @@ static void send_ack_non2xx(const char *resp)
     sip_header(resp, "To", "t", 0, to, sizeof(to));
     int n = snprintf(msg, sizeof(msg),
         "ACK %s SIP/2.0\r\n"
-        "Via: SIP/2.0/UDP %s:%d;branch=z9hG4bK%s;rport\r\n"
+        "Via: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\r\n"
         "Max-Forwards: 70\r\n"
         "From: %s\r\n"
         "To: %s\r\n"
@@ -820,7 +877,7 @@ static void send_ack_non2xx(const char *resp)
         "CSeq: %lu ACK\r\n"
         USER_AGENT
         "Content-Length: 0\r\n\r\n",
-        s_out.uri, s_local_ip, s_cfg.local_port, s_out.branch, s_out.from_hdr, to, s_out.call_id, s_out.cseq);
+        s_out.uri, tp(), s_local_ip, local_port(), s_out.branch, s_out.from_hdr, to, s_out.call_id, s_out.cseq);
     send_raw(msg, n, &s_server);
 }
 
@@ -831,7 +888,7 @@ static void send_ack_2xx(void)
     rand_hex(branch, 8);
     s_out.ack_len = snprintf(s_out.ack, sizeof(s_out.ack),
         "ACK %s SIP/2.0\r\n"
-        "Via: SIP/2.0/UDP %s:%d;branch=z9hG4bK%s;rport\r\n"
+        "Via: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\r\n"
         "Max-Forwards: 70\r\n"
         "%s"
         "From: %s\r\n"
@@ -841,7 +898,7 @@ static void send_ack_2xx(void)
         USER_AGENT
         "Content-Length: 0\r\n\r\n",
         s_call.remote_target[0] ? s_call.remote_target : s_out.uri,
-        s_local_ip, s_cfg.local_port, branch,
+        tp(), s_local_ip, local_port(), branch,
         s_call.routes, s_call.local_hdr, s_call.remote_hdr, s_call.call_id, s_out.cseq);
     send_raw(s_out.ack, s_out.ack_len, &s_server);
 }
@@ -853,7 +910,7 @@ static void send_cancel(void)
     s_cancel.cseq = s_out.cseq;
     s_cancel.len = snprintf(s_cancel.msg, sizeof(s_cancel.msg),
         "CANCEL %s SIP/2.0\r\n"
-        "Via: SIP/2.0/UDP %s:%d;branch=z9hG4bK%s;rport\r\n"
+        "Via: SIP/2.0/%s %s:%d;branch=z9hG4bK%s;rport\r\n"
         "Max-Forwards: 70\r\n"
         "From: %s\r\n"
         "To: %s\r\n"
@@ -861,7 +918,7 @@ static void send_cancel(void)
         "CSeq: %lu CANCEL\r\n"
         USER_AGENT
         "Content-Length: 0\r\n\r\n",
-        s_out.uri, s_local_ip, s_cfg.local_port, s_out.branch, s_out.from_hdr, s_out.to_hdr, s_out.call_id,
+        s_out.uri, tp(), s_local_ip, local_port(), s_out.branch, s_out.from_hdr, s_out.to_hdr, s_out.call_id,
         s_out.cseq);
     ctx_start(&s_cancel, &s_server);
     s_out.cancel_pending = false;
@@ -1076,6 +1133,119 @@ static void on_packet(char *buf, int len, const struct sockaddr_in *from)
     }
 }
 
+/* ---------- TLS transport ---------- */
+
+// Verifies: DS-PHN-003 (sip-ua) [FR-SEC-008] (SIP over TLS to the server)
+static bool tls_connect(void)
+{
+    esp_tls_cfg_t cfg = {
+        .timeout_ms = TLS_CONNECT_MS,
+#if !CONFIG_CHALKPHONE_SIP_TLS_INSECURE
+        .crt_bundle_attach = esp_crt_bundle_attach,
+#endif
+    };
+    esp_tls_t *tls = esp_tls_init();
+    if (!tls) {
+        return false;
+    }
+    if (esp_tls_conn_new_sync(s_cfg.server, strlen(s_cfg.server), s_cfg.server_port, &cfg, tls) != 1) {
+        ESP_LOGW(TAG, "TLS to %s:%d failed", s_cfg.server, s_cfg.server_port);
+        esp_tls_conn_destroy(tls);
+        return false;
+    }
+    int fd = -1;
+    esp_tls_get_conn_sockfd(tls, &fd);
+    struct sockaddr_in me;
+    socklen_t mlen = sizeof(me);
+    getsockname(fd, (struct sockaddr *)&me, &mlen);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);     // reads return WANT_READ instead of blocking
+    s_tls = tls;
+    s_tls_fd = fd;
+    s_tls_port = ntohs(me.sin_port);
+    s_rx_len = 0;
+    mbedtls_ssl_context *ssl = esp_tls_get_ssl_context(tls);
+    ESP_LOGI(TAG, "TLS up to %s:%d (%s, %s), local port %d%s", s_cfg.server, s_cfg.server_port,
+             mbedtls_ssl_get_version(ssl), mbedtls_ssl_get_ciphersuite(ssl), s_tls_port,
+             TLS_CERT_NOTE);
+    return true;
+}
+
+/* Close the connection. With the network up, registration starts over (with backoff) on a new one. */
+static void tls_drop(const char *why)
+{
+    if (!s_tls) {
+        return;
+    }
+    ESP_LOGW(TAG, "TLS connection closed: %s", why);
+    esp_tls_conn_destroy(s_tls);
+    s_tls = NULL;
+    s_tls_fd = -1;
+    s_rx_len = 0;
+    if (s_net_up) {
+        s_reg.active = false;
+        set_state(SIP_REGISTERING);
+        backoff_retry();
+    }
+}
+
+/* Whole messages out of the byte stream: headers to the blank line, then Content-Length bytes of body. */
+static void tls_deliver(void)
+{
+    static char msg[SIP_BUF + 1];
+    while (s_tls && s_rx_len > 0) {
+        int skip = 0;
+        while (skip < s_rx_len && (s_rx[skip] == '\r' || s_rx[skip] == '\n')) {
+            skip++;     // keepalive CRLFs between messages (RFC 5626)
+        }
+        if (skip) {
+            memmove(s_rx, s_rx + skip, s_rx_len - skip);
+            s_rx_len -= skip;
+            continue;
+        }
+        s_rx[s_rx_len] = '\0';
+        char *end = strstr(s_rx, "\r\n\r\n");
+        if (!end) {
+            if (s_rx_len > SIP_BUF) {
+                tls_drop("message headers too long");
+            }
+            return;
+        }
+        int hdr = end + 4 - s_rx;
+        char save = s_rx[hdr], cl[16];
+        s_rx[hdr] = '\0';      // look for Content-Length in this message's headers only
+        int body = sip_header(s_rx, "Content-Length", "l", 0, cl, sizeof(cl)) ? atoi(cl) : 0;
+        s_rx[hdr] = save;
+        if (body < 0 || hdr + body > SIP_BUF) {
+            tls_drop("message too long");
+            return;
+        }
+        if (s_rx_len < hdr + body) {
+            return;     // the rest is still on its way
+        }
+        int len = hdr + body;
+        memcpy(msg, s_rx, len);
+        memmove(s_rx, s_rx + len, s_rx_len - len);
+        s_rx_len -= len;
+        on_packet(msg, len, &s_server);
+    }
+}
+
+static void tls_receive(void)
+{
+    while (s_tls) {
+        int n = esp_tls_conn_read(s_tls, s_rx + s_rx_len, sizeof(s_rx) - 1 - s_rx_len);
+        if (n > 0) {
+            s_rx_len += n;
+            tls_deliver();
+        } else if (n == ESP_TLS_ERR_SSL_WANT_READ || n == ESP_TLS_ERR_SSL_WANT_WRITE) {
+            return;
+        } else {
+            tls_drop(n == 0 ? "closed by the server" : "read failed");
+            return;
+        }
+    }
+}
+
 /* ---------- Task ---------- */
 
 static bool resolve_server(void)
@@ -1097,6 +1267,8 @@ static void handle_event(const sip_ev_t *ev)
 {
     switch (ev->type) {
     case EV_NET_UP:
+        s_net_up = false;
+        tls_drop("network changed");    // quietly: s_net_up is false
         s_net_up = true;
         strlcpy(s_local_ip, ev->arg, sizeof(s_local_ip));
         s_backoff_ms = 0;
@@ -1110,6 +1282,7 @@ static void handle_event(const sip_ev_t *ev)
         break;
     case EV_NET_DOWN:
         s_net_up = false;
+        tls_drop("network lost");
         s_reg.active = s_bye.active = s_inv.active = s_cancel.active = false;
         s_ist.active = s_ist.awaiting_ack = false;
         s_out.active = false;
@@ -1183,6 +1356,10 @@ static void run_timers(void)
         if (s_state != SIP_REGISTERED) {
             set_state(SIP_REGISTERING);
         }
+        if (s_cfg.tls && !s_tls && !tls_connect()) {
+            backoff_retry();
+            return;
+        }
         send_register(NULL);
     }
 }
@@ -1221,8 +1398,7 @@ static void sip_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    ESP_LOGI(TAG, "SIP UA listening on UDP %d, server %s:%d, user %s", s_cfg.local_port, s_cfg.server,
-             s_cfg.server_port, s_cfg.user);
+    ESP_LOGI(TAG, "SIP UA: server %s:%d over %s, user %s", s_cfg.server, s_cfg.server_port, tp(), s_cfg.user);
 
     while (true) {
         sip_ev_t ev;
@@ -1235,13 +1411,23 @@ static void sip_task(void *arg)
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(s_sock, &rd);
+        int maxfd = s_sock;
+        if (s_tls_fd >= 0) {
+            FD_SET(s_tls_fd, &rd);
+            maxfd = s_tls_fd > maxfd ? s_tls_fd : maxfd;
+        }
         struct timeval tv = { .tv_sec = wait / 1000, .tv_usec = (wait % 1000) * 1000 };
-        if (select(s_sock + 1, &rd, NULL, NULL, &tv) > 0) {
-            struct sockaddr_in from;
-            socklen_t flen = sizeof(from);
-            int len = recvfrom(s_sock, buf, SIP_BUF, 0, (struct sockaddr *)&from, &flen);
-            if (len > 0) {
-                on_packet(buf, len, &from);
+        if (select(maxfd + 1, &rd, NULL, NULL, &tv) > 0) {
+            if (FD_ISSET(s_sock, &rd)) {
+                struct sockaddr_in from;
+                socklen_t flen = sizeof(from);
+                int len = recvfrom(s_sock, buf, SIP_BUF, 0, (struct sockaddr *)&from, &flen);
+                if (len > 0 && !s_cfg.tls) {
+                    on_packet(buf, len, &from);     // over TLS, stray UDP is ignored
+                }
+            }
+            if (s_tls_fd >= 0 && FD_ISSET(s_tls_fd, &rd)) {
+                tls_receive();
             }
         }
     }

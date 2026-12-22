@@ -47,6 +47,7 @@ static const key_def_t KEYS[] = {
     TEXT(wifi_pass, V_TEXT, false, true),
     TEXT(sip_host, V_TOKEN, true, false),
     INT(sip_port, 1, 65535),
+    INT(sip_tls, 0, 1),
     TEXT(sip_user, V_TOKEN, true, false),
     TEXT(sip_pass, V_TEXT, true, true),
     INT(wifi_tx_dbm, 2, 20),
@@ -54,6 +55,7 @@ static const key_def_t KEYS[] = {
 };
 #define N_KEYS (sizeof(KEYS) / sizeof(KEYS[0]))
 
+static setup_bench_fn_t s_bench;
 static volatile bool s_open;            // a session is open: the log is paused
 static vprintf_like_t s_log_vprintf;
 
@@ -231,7 +233,7 @@ static void cmd_set(phone_settings_t *staged, char *args)
         val = args + strlen(args);      // no value: clear the key
     }
     if (strcmp(args, "cert") == 0) {
-        reply("ERR cert: not supported until phase 2");
+        reply("ERR cert: not supported yet");
         return;
     }
     const key_def_t *k = NULL;
@@ -306,7 +308,8 @@ static void handle(char *line, phone_settings_t *staged)
         s_open = true;
         reply("OK chalkphone setup v1 %s", esp_app_get_description()->version);
     } else if (!s_open) {
-        reply("ERR send SETUP first");
+        const char *r = s_bench ? s_bench(line, args) : NULL;     // bench commands work outside a session
+        reply("%s", r ? r : "ERR send SETUP first");
     } else if (strcasecmp(line, "SET") == 0) {
         cmd_set(staged, args);
     } else if (strcasecmp(line, "SHOW") == 0) {
@@ -335,7 +338,7 @@ static void handle(char *line, phone_settings_t *staged)
             restart_after_reply();
         }
     } else if (strcasecmp(line, "CSR") == 0) {
-        reply("ERR CSR: not supported until phase 2");
+        reply("ERR CSR: not supported yet");
     } else {
         reply("ERR unknown command %s", line);
     }
@@ -380,6 +383,11 @@ static void setup_task(void *arg)
         n = 0;
         overflow = false;
     }
+}
+
+void setup_bench(setup_bench_fn_t fn)
+{
+    s_bench = fn;
 }
 
 void setup_start(void)

@@ -14,8 +14,8 @@
 |---|---|
 | 5, 6, 7, 15, 16, 17, 18 | **Keypad** (3×4) |
 | 19, 20 | USB (handset) |
-| 26–32 | Flash |
-| **35–37** | **PSRAM** (octal bus). Keypad layout 1 uses them as GPIO, which works only with PSRAM off (`CONFIG_SPIRAM` unset, as today) |
+| 26–32 | Flash and PSRAM's shared bus (26 is PSRAM's chip select). Not brought out by the WROOM‑1 module |
+| **35–37** | **PSRAM** (octal bus). The octal bus is GPIO 33–37 on the chip (data 4–7 on 33–36, strobe on 37, per ESP‑IDF's `soc/esp32s3/include/soc/spi_pins.h`), but the WROOM‑1 module doesn't bring out 33 and 34, so 35–37 are the ones that matter here; pinouts showing 33–37 are the chip's, ones showing them free are for quad‑PSRAM parts. Keypad layout 1 uses them as GPIO, which works only with PSRAM off (`CONFIG_SPIRAM` unset, as today) |
 | 43, 44 | Console UART |
 | 48 | On‑board WS2812 RGB LED (status light) |
 | 0, 3, 45, 46 | Strapping pins; avoid |

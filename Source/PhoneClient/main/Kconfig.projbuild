@@ -25,6 +25,15 @@ menu "ChalkPhone"
         help
             The phone re-registers at about 80% of what the server grants.
 
+    config CHALKPHONE_SIP_TLS_INSECURE
+        bool "SIP over TLS: accept any server certificate (test servers only)"
+        default n
+        select ESP_TLS_INSECURE
+        select ESP_TLS_SKIP_SERVER_CERT_VERIFY
+        help
+            For a test server with a self-signed certificate. Without it, the server's certificate is
+            checked against the bundle of public CAs, until the phone checks it against the ChalkPhone root (SET ca).
+
     config CHALKPHONE_SIP_TRACE
         bool "Log every SIP message"
         default y
@@ -37,8 +46,63 @@ menu "ChalkPhone"
             Wi-Fi transmit bursts couple into the handset mic as a growl; lower power is quieter.
             8 dBm measured ~9 dB less noise than the default 20. Raise it if the signal is weak.
 
+    config CHALKPHONE_KEYPAD_BEFORE_SETUP
+        int "Keypad layout for a phone that hasn't been set up yet"
+        range 0 2
+        default 0
+        help
+            Only for a phone with no settings at all, so its keypad can be checked before setup (keypad.h
+            layouts). A set-up phone uses its keypad setting instead.
+
     config CHALKPHONE_LED_GPIO
         int "On-board WS2812 RGB LED GPIO"
         default 48
+
+    menu "Spikes (test builds only)"
+
+        config CHALKPHONE_HEAP_LOG
+            bool "Log internal RAM every 10 s"
+            default n
+            help
+                Free internal RAM, the lowest since boot and the largest free block, tagged idle or in a call.
+
+        config CHALKPHONE_BENCH_COMMANDS
+            bool "Bench commands on the serial console: CALL, ANSWER, HANGUP, STATE"
+            default n
+            help
+                For driving test calls from a PC (Tools/bench_calls.py). Anyone with a USB cable could
+                then place calls from the phone: test builds only.
+
+        config CHALKPHONE_TLS_SPIKE
+            bool "TLS memory spike: hold a TLS session open to a test host"
+            default n
+            select CHALKPHONE_HEAP_LOG
+            select ESP_TLS_INSECURE if !CHALKPHONE_TLS_SPIKE_VERIFY
+            select ESP_TLS_SKIP_SERVER_CERT_VERIFY if !CHALKPHONE_TLS_SPIKE_VERIFY
+            help
+                Measures what SIP over TLS costs in internal RAM with PSRAM off. Without
+                "verify", the server's certificate is NOT checked: never ship a build with this on.
+
+        config CHALKPHONE_TLS_SPIKE_HOST
+            string "TLS test host"
+            depends on CHALKPHONE_TLS_SPIKE
+            default ""
+            help
+                Any TLS server the phone can reach, e.g. the server's HTTPS front door. Kept in sdkconfig.
+
+        config CHALKPHONE_TLS_SPIKE_PORT
+            int "TLS test port"
+            depends on CHALKPHONE_TLS_SPIKE
+            range 1 65535
+            default 443
+
+        config CHALKPHONE_TLS_SPIKE_VERIFY
+            bool "Verify the server against the certificate bundle"
+            depends on CHALKPHONE_TLS_SPIKE
+            default n
+            help
+                For a public host. Verifying the chain adds to the handshake's peak.
+
+    endmenu
 
 endmenu

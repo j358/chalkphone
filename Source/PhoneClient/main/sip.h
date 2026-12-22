@@ -1,6 +1,9 @@
 /*
  * ChalkPhone SIP user agent (UDP).
  *
+ * Transport: UDP, or TLS over one connection to the server that stays open (the server sends its
+ * requests back down it; Via and Contact say transport=tls). Over TLS nothing is retransmitted.
+ *
  * Registration: digest auth, refresh at ~80% of the granted lifetime, retries with backoff,
  * answers OPTIONS keepalives (Asterisk qualify).
  *
@@ -55,6 +58,7 @@ typedef struct {
     const char *user;
     const char *password;
     int expires;            // requested registration lifetime, seconds
+    bool tls;               // SIP over TLS (one connection to the server) instead of UDP
     sip_state_cb_t on_state; // callbacks run on the SIP task
     sip_call_cb_t on_call;
 } sip_config_t;
