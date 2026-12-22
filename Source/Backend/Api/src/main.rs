@@ -78,6 +78,13 @@ enum Command {
         #[command(subcommand)]
         cmd: HouseholdCmd,
     },
+    /// Phones and contacts (as a server admin)
+    Account {
+        #[command(flatten)]
+        db: DbArgs,
+        #[command(subcommand)]
+        cmd: AccountCmd,
+    },
     /// Parent logins (as a server admin)
     Parent {
         #[command(flatten)]
@@ -111,6 +118,14 @@ enum HouseholdCmd {
     Add,
     /// Remove a household and everything it owns
     Remove { id: Uuid },
+}
+
+#[derive(Subcommand)]
+enum AccountCmd {
+    /// Turn an account off: its calls and registration are refused (a lost or stolen device)
+    Disable { number: String },
+    /// Turn an account back on; its device needs no new setup
+    Enable { number: String },
 }
 
 #[derive(Subcommand)]
@@ -247,6 +262,15 @@ async fn main() -> anyhow::Result<()> {
                     println!("Household {id} removed.");
                 }
             }
+        }
+        Command::Account { db, cmd } => {
+            let pool = connect(&db).await?;
+            let (number, enabled) = match cmd {
+                AccountCmd::Disable { number } => (number, false),
+                AccountCmd::Enable { number } => (number, true),
+            };
+            admin::set_account_enabled(&pool, &number, enabled, None).await?;
+            println!("{number} turned {}.", if enabled { "on" } else { "off" });
         }
         Command::Parent { db, pepper, site, cmd } => {
             let pool = connect(&db).await?;

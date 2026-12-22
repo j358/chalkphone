@@ -188,6 +188,21 @@ pub async fn issue_credentials(pool: &PgPool, household: Uuid, number: &str, sip
     Ok(Credentials { username: number.into(), password: password.to_string(), realm: sip.sip_realm.clone() })
 }
 
+/// Turns one of the household's accounts off or on (tls-and-srtp §5). Off: the dialplan views refuse its calls
+/// both ways, and the `accounts_enabled_aor` trigger makes Asterisk refuse its REGISTER. On again needs no new
+/// credentials.
+// Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-004] (a parent turns off only their own household's accounts)
+pub async fn set_enabled(pool: &PgPool, household: Uuid, number: &str, enabled: bool) -> AppResult<()> {
+    check_number(number)?;
+    let n = sqlx::query("UPDATE app.accounts SET enabled = $3 WHERE number = $1 AND household_id = $2")
+        .bind(number)
+        .bind(household)
+        .bind(enabled)
+        .execute(pool)
+        .await?;
+    if n.rows_affected() == 0 { Err(AppError::NotFound) } else { Ok(()) }
+}
+
 // Verifies: DS-MGT-001 (management-api) [FR-MGT-005] (removal cascades; realtime rows go by trigger)
 pub async fn remove(pool: &PgPool, household: Uuid, number: &str) -> AppResult<()> {
     check_number(number)?;

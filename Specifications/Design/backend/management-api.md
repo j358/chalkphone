@@ -4,7 +4,7 @@
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md), [ADR-011 One network per server](../../Decisions/ADR-011-one-network-per-server.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-014 Admin‑managed households](../../Decisions/ADR-014-admin-managed-households.md)
 >
-> **Status:** partial. Built: admin command line, first login, sessions, accounts, grants, hotline, speed dials, share links, links, names, phone credentials. To come: invites, "call now", parents' names, admin pages. Source: [`Source/Backend/Api`](../../../Source/Backend/Api).
+> **Status:** partial. Built: admin command line, first login, sessions, accounts (including turning off), grants, hotline, speed dials, share links, links, names, phone credentials. To come: invites, "call now", parents' names, admin pages. Source: [`Source/Backend/Api`](../../../Source/Backend/Api).
 
 ## 1. Shape
 
@@ -31,7 +31,8 @@ One Rust service, one container: a binary plus the Frontend's static files. Node
 - **Encrypts and decrypts names** with the session's household key, and never logs a name or an email ([account-data-protection.md](account-data-protection.md)).
 - **Writes Asterisk's realtime rows** (`ps_endpoints`, `ps_auths`, `ps_aors`) in the **same transaction** as the matching `app` row, so an account exists in both or neither.
 - **Generates SIP passwords** (128 random bits) and stores only their `md5` digest. The plaintext exists only in the response that hands it to a device, so phone setup and contact provisioning each issue a fresh password, which signs out the account's previous device ([FR-SEC-001](../../Requirements/domain/security-and-privacy.md#1-accounts)).
-- **Removal/disable:** deletes or disables the realtime rows and relies on Asterisk's default behaviour: realtime endpoints and auths are read on every request with no cache, so the account's next REGISTER or INVITE fails authentication and calls to it find no endpoint. The stale registration in astdb is left to expire on its own. This keeps [FR-MGT-005](../../Requirements/domain/management.md#2-phones-contacts-and-numbers) and [FR-SEC-004](../../Requirements/domain/security-and-privacy.md#1-accounts) hold within 5 s.
+- **Removal:** deletes the realtime rows (by trigger) and relies on Asterisk's default behaviour: realtime endpoints and auths are read on every request with no cache, so the account's next REGISTER or INVITE fails authentication and calls to it find no endpoint. The stale registration in astdb is left to expire on its own. This keeps [FR-MGT-005](../../Requirements/domain/management.md#2-phones-contacts-and-numbers) within 5 s.
+- **Turning off** (a lost or stolen device) keeps the rows: the dialplan views refuse its calls both ways, and a trigger sets its AOR's `max_contacts` to 0 so Asterisk refuses its REGISTER. A parent can turn off their household's accounts; the admin, any account (`chalkphone account disable|enable`). Details: [tls-and-srtp §5](tls-and-srtp.md#5-disabling-an-account) ([FR-SEC-004](../../Requirements/domain/security-and-privacy.md#1-accounts)).
 - **"Call now"** through ARI ([asterisk §4](asterisk.md#4-dialplan)), refused with an allow‑list check first ([FR-CAL-017](../../Requirements/domain/calling.md#4-call-now)).
 - **Provisioning QR codes** replace `scripts/provision.sh` ([FR-MGT-006](../../Requirements/domain/management.md#2-phones-contacts-and-numbers), [FR-SEC-012](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)).
 
@@ -50,6 +51,7 @@ Accounts are addressed by number.
 | GET/POST | `/api/phones` | List, add phones. The list includes each phone's registration status, read from ARI `GET /endpoints/PJSIP/{number}` (`online`/`offline`) |
 | GET/POST | `/api/contacts` | List, add contacts |
 | PATCH/DELETE | `/api/accounts/{number}` | Set hotline, remove |
+| PUT | `/api/accounts/{number}/enabled` | Turn off or on: `{"enabled": false}` ([tls-and-srtp §5](tls-and-srtp.md#5-disabling-an-account)) |
 | PUT | `/api/accounts/{number}/grants/{other}` | Set my household's side: `can_call`, `can_receive` |
 | PUT/DELETE | `/api/phones/{number}/speed-dials/{code}` | Assign or clear a 1–3 digit speed dial |
 | POST | `/api/phones/{number}/call-now` | Start a call to a contact |

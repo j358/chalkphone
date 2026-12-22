@@ -51,6 +51,7 @@ pub fn router(state: AppState, static_dir: Option<&std::path::Path>) -> Router {
         .route("/api/contacts", get(list_contacts).post(add_contact))
         .route("/api/accounts/{number}", axum::routing::patch(patch_account).delete(remove_account))
         .route("/api/accounts/{number}/credentials", post(issue_credentials))
+        .route("/api/accounts/{number}/enabled", put(set_enabled))
         .route("/api/accounts/{number}/grants", get(list_grants))
         .route("/api/accounts/{number}/grants/{other}", put(set_grant))
         .route("/api/phones/{number}/speed-dials", get(list_speed_dials))
@@ -208,6 +209,22 @@ async fn patch_account(
     ApiJson(body): ApiJson<PatchAccount>,
 ) -> AppResult<StatusCode> {
     accounts::set_hotline(&st.pool, p.household_id, &number, body.hotline.as_deref()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetEnabled {
+    enabled: bool,
+}
+
+async fn set_enabled(
+    State(st): State<AppState>,
+    p: Parent,
+    Path(number): Path<String>,
+    ApiJson(body): ApiJson<SetEnabled>,
+) -> AppResult<StatusCode> {
+    accounts::set_enabled(&st.pool, p.household_id, &number, body.enabled).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

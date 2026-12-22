@@ -116,6 +116,8 @@ export const api = {
   setHotline: (number: string, hotline: string | null) =>
     call('PATCH', `/api/accounts/${enc(number)}`, null, { hotline }),
   removeAccount: (number: string) => call('DELETE', `/api/accounts/${enc(number)}`, null),
+  setEnabled: (number: string, enabled: boolean) =>
+    call('PUT', `/api/accounts/${enc(number)}/enabled`, null, { enabled }),
   issueCredentials: (number: string) => call('POST', `/api/accounts/${enc(number)}/credentials`, Credentials),
 
   grants: (number: string) => call('GET', `/api/accounts/${enc(number)}/grants`, z.array(Grant)),
