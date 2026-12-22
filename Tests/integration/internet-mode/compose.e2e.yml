@@ -1,0 +1,31 @@
+# Overrides Source/Backend/docker-compose.yml for the internet-mode test (run.sh). Every service joins the
+# netns container's network namespace: they reach each other on 127.0.0.1 as on a real host, and no port is
+# published on the host, so a live stack on the same machine is untouched. Postgres listens on 5433 inside, where
+# Asterisk and the web service already look for it.
+services:
+  netns:
+    build: ${E2E_HERE}
+    init: true
+    volumes:
+      - ${E2E_DIR}:/w
+      - ${E2E_HERE}:/e2e:ro
+  postgres:
+    network_mode: service:netns
+    ports: !reset []
+    command: ["postgres", "-p", "5433"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -p 5433 -U kidphone -d kidphone"]
+    depends_on: [netns]
+  dbmigrate:
+    network_mode: service:netns
+    environment:
+      DB_URL: postgresql://kidphone:${DB_PASSWORD}@127.0.0.1:5433/kidphone
+  asterisk:
+    network_mode: service:netns
+    volumes:
+      - ${E2E_DIR}/tls:/etc/asterisk-tls:ro
+  web:
+    network_mode: service:netns
+    volumes:
+      - ${E2E_DIR}/secrets/email_pepper:/run/secrets/email_pepper:ro
+      - ${E2E_DIR}/secrets/issuing-ca:/run/secrets/issuing-ca:ro
