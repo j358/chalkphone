@@ -28,6 +28,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub pepper: Arc<Zeroizing<[u8; 32]>>,
     pub sip: Arc<SipArgs>,
+    /// The issuing CA, when installed: signs phones' certificates during setup.
+    pub ca: Option<Arc<crate::pki::Ca>>,
     pub sessions: Arc<SessionStore>,
     /// Adds `Secure` to the session cookie when parents reach the app over HTTPS.
     pub secure_cookie: bool,
@@ -51,8 +53,10 @@ pub fn router(state: AppState, static_dir: Option<&std::path::Path>) -> Router {
         .route("/api/contacts", get(list_contacts).post(add_contact))
         .route("/api/accounts/{number}", axum::routing::patch(patch_account).delete(remove_account))
         .route("/api/accounts/{number}/credentials", post(issue_credentials))
+        .route("/api/accounts/{number}/enabled", put(set_enabled))
         .route("/api/accounts/{number}/grants", get(list_grants))
         .route("/api/accounts/{number}/grants/{other}", put(set_grant))
+        .route("/api/phones/{number}/certificate", post(sign_certificate))
         .route("/api/phones/{number}/speed-dials", get(list_speed_dials))
         .route("/api/phones/{number}/speed-dials/{code}", put(set_speed_dial).delete(clear_speed_dial))
         .route("/api/share-links", post(make_share_link))
@@ -211,6 +215,22 @@ async fn patch_account(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetEnabled {
+    enabled: bool,
+}
+
+async fn set_enabled(
+    State(st): State<AppState>,
+    p: Parent,
+    Path(number): Path<String>,
+    ApiJson(body): ApiJson<SetEnabled>,
+) -> AppResult<StatusCode> {
+    accounts::set_enabled(&st.pool, p.household_id, &number, body.enabled).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn remove_account(State(st): State<AppState>, p: Parent, Path(number): Path<String>) -> AppResult<StatusCode> {
     accounts::remove(&st.pool, p.household_id, &number).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -343,9 +363,43 @@ async fn remove_link(State(st): State<AppState>, p: Parent, Path(id): Path<Strin
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Where phones reach Asterisk, for the phone setup page (device-setup.md §1).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CertRequest {
+    /// The phone's certificate request, base64 DER, as its `CSR` command returns it (device-setup.md §2)
+    csr: String,
+}
+
+/// Signs a phone's certificate request during setup (tls-and-srtp §3). Returns the certificate for `SET cert`,
+/// with the issuing CA and the root the phone verifies the server against.
+async fn sign_certificate(
+    State(st): State<AppState>,
+    p: Parent,
+    Path(number): Path<String>,
+    ApiJson(body): ApiJson<CertRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let Some(ca) = &st.ca else {
+        return Err(AppError::conflict(
+            "no_ca",
+            "This server can't make certificates for phones yet. Ask its admin to install its certificate authority.",
+        ));
+    };
+    let csr = data_encoding::BASE64
+        .decode(body.csr.trim().as_bytes())
+        .map_err(|_| AppError::bad("bad_request", "the certificate request isn't base64"))?;
+    let signed = accounts::sign_phone_certificate(&st.pool, p.household_id, &number, ca, &csr).await?;
+    let b64 = |d: &[u8]| data_encoding::BASE64.encode(d);
+    Ok(Json(json!({
+        "certificate": b64(&signed.der),
+        "issuing_ca": b64(&ca.issuing_der),
+        "root_ca": b64(&ca.root_der),
+        "not_after": signed.not_after.unix_timestamp(),
+    })))
+}
+
+/// Where and how phones reach Asterisk, for the phone setup page (device-setup.md §1, tls-and-srtp §1).
 async fn sip_server(State(st): State<AppState>, _p: Parent) -> Json<serde_json::Value> {
-    Json(json!({ "host": st.sip.sip_host, "port": st.sip.sip_port }))
+    Json(json!({ "host": st.sip.sip_host, "port": st.sip.phone_port(), "tls": st.sip.phone_tls() }))
 }
 
 async fn list_names(State(st): State<AppState>, p: Parent) -> AppResult<Response> {
@@ -400,7 +454,8 @@ mod tests {
         let state = AppState {
             pool: PgPool::connect_lazy("postgres://localhost/none").unwrap(),
             pepper: Arc::new(Zeroizing::new([0u8; 32])),
-            sip: Arc::new(SipArgs { sip_realm: "asterisk".into(), sip_transport: "transport-udp".into(), sip_host: None, sip_port: 5060 }),
+            sip: Arc::new(SipArgs::test(crate::config::SipMode::Lan, false)),
+            ca: None,
             sessions: Arc::new(SessionStore::default()),
             secure_cookie: false,
         };

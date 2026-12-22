@@ -186,6 +186,24 @@ pub async fn remove_household(pool: &PgPool, household_id: Uuid, admin_id: Optio
     Ok(())
 }
 
+/// Turns any account off or on, whichever household owns it (tls-and-srtp §5).
+// Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-004] (the admin can turn off any account)
+pub async fn set_account_enabled(pool: &PgPool, number: &str, enabled: bool, admin_id: Option<Uuid>) -> AppResult<()> {
+    if !numbers::is_number(number) {
+        return Err(AppError::bad("invalid_number", "numbers have 4 to 7 digits"));
+    }
+    let n = sqlx::query("UPDATE app.accounts SET enabled = $2 WHERE number = $1")
+        .bind(number)
+        .bind(enabled)
+        .execute(pool)
+        .await?;
+    if n.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    tracing::info!(number, enabled, admin = ?admin_id, "admin: account turned {}", if enabled { "on" } else { "off" });
+    Ok(())
+}
+
 // Verifies: DS-MGT-001 (management-api) [FR-MGT-026] (routing data only: no names, no emails)
 pub async fn list_households(pool: &PgPool, filter: Option<Uuid>) -> AppResult<Vec<HouseholdSummary>> {
     let rows: Vec<(Uuid, DateTime<Utc>, i64, i64)> = sqlx::query_as(

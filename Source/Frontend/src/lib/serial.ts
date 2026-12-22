@@ -3,7 +3,7 @@
 // over any byte stream, so it can be tested without a phone; `connectSerial` binds it to Web Serial.
 
 /** Every key the protocol knows. Unknown keys are refused by the phone. */
-export const KEYS = ['wifi_ssid', 'wifi_pass', 'sip_host', 'sip_port', 'sip_user', 'sip_pass', 'wifi_tx_dbm', 'keypad'] as const
+export const KEYS = ['wifi_ssid', 'wifi_pass', 'sip_host', 'sip_port', 'sip_tls', 'sip_user', 'sip_pass', 'wifi_tx_dbm', 'keypad'] as const
 export type Key = (typeof KEYS)[number]
 const SECRET = new Set<Key>(['wifi_pass', 'sip_pass'])
 
@@ -120,6 +120,30 @@ export class SetupSession {
     if (last !== 'OK') throw new SetupError(`${LABEL[key]}: ${reason(last)}`)
   }
 
+  /**
+   * Mutual TLS (device-setup.md §2): the phone makes a P-256 key pair, keeps the private key, and answers with a
+   * certificate request, base64 DER. Making the key can take a few seconds.
+   */
+  async csr(ms = 20000): Promise<string> {
+    this.lines = []
+    await this.send('CSR')
+    for (;;) {
+      const l = await this.nextLine(ms)
+      if (l === null) throw new SetupError('The phone didn’t answer CSR.')
+      if (l.startsWith('CSR ')) return l.slice(4).trim()
+      if (l.startsWith('ERR')) throw new SetupError(`Certificate: ${reason(l)}`)
+    }
+  }
+
+  /**
+   * Mutual TLS (device-setup.md §2): `cert` stores the phone's signed certificate; `ca` the ChalkPhone root it
+   * checks the server against. Both single-line base64 DER.
+   */
+  async setDer(key: 'cert' | 'ca', der: string) {
+    const last = (await this.ask(`SET ${key} ${der}`)).at(-1)!
+    if (last !== 'OK') throw new SetupError(`${key === 'cert' ? 'Certificate' : 'Server check'}: ${reason(last)}`)
+  }
+
   async commit() {
     const last = (await this.ask('COMMIT')).at(-1)!
     if (last !== 'OK') throw new SetupError(reason(last))
@@ -140,6 +164,7 @@ export const LABEL: Record<Key, string> = {
   wifi_pass: 'Wi‑Fi password',
   sip_host: 'Server address',
   sip_port: 'Server port',
+  sip_tls: 'Secure connection (TLS)',
   sip_user: 'Phone number',
   sip_pass: 'SIP password',
   wifi_tx_dbm: 'Wi‑Fi power',
@@ -154,10 +179,12 @@ function decode(v: string) {
   }
 }
 
+const KEY_WORD = new RegExp(`\\b(${KEYS.join('|')})\\b`, 'g')
+
 /** "ERR missing wifi_ssid" → "the phone says: missing Wi‑Fi name". */
 function reason(line: string) {
   const r = line.replace(/^ERR ?/, '') || 'error'
-  return `the phone says: ${r.replace(/\b(wifi_ssid|wifi_pass|sip_host|sip_port|sip_user|sip_pass|wifi_tx_dbm|keypad)\b/g, (k) => LABEL[k as Key])}`
+  return `the phone says: ${r.replace(KEY_WORD, (k) => LABEL[k as Key])}`
 }
 
 /** True for a password key; its value is never logged. */

@@ -11,6 +11,7 @@ mod http;
 mod links;
 mod names;
 mod numbers;
+mod pki;
 mod session;
 
 #[cfg(test)]
@@ -25,7 +26,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
-use config::{DbArgs, DialplanArgs, PepperArgs, ServeArgs, SipArgs, SiteArgs};
+use config::{CaArgs, DbArgs, DialplanArgs, PepperArgs, ServeArgs, SipArgs, SiteArgs};
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../Database/migrations");
 
@@ -48,6 +49,8 @@ enum Command {
         pepper: PepperArgs,
         #[command(flatten)]
         sip: SipArgs,
+        #[command(flatten)]
+        ca: CaArgs,
         #[command(flatten)]
         site: SiteArgs,
         #[command(flatten)]
@@ -77,6 +80,13 @@ enum Command {
         site: SiteArgs,
         #[command(subcommand)]
         cmd: HouseholdCmd,
+    },
+    /// Phones and contacts (as a server admin)
+    Account {
+        #[command(flatten)]
+        db: DbArgs,
+        #[command(subcommand)]
+        cmd: AccountCmd,
     },
     /// Parent logins (as a server admin)
     Parent {
@@ -111,6 +121,14 @@ enum HouseholdCmd {
     Add,
     /// Remove a household and everything it owns
     Remove { id: Uuid },
+}
+
+#[derive(Subcommand)]
+enum AccountCmd {
+    /// Turn an account off: its calls and registration are refused (a lost or stolen device)
+    Disable { number: String },
+    /// Turn an account back on; its device needs no new setup
+    Enable { number: String },
 }
 
 #[derive(Subcommand)]
@@ -185,7 +203,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match Cli::parse().command {
-        Command::Serve { db, dialplan, pepper, sip, site, serve } => {
+        Command::Serve { db, dialplan, pepper, sip, ca, site, serve } => {
             let pool = connect(&db).await?;
             MIGRATOR.run(&pool).await.context("running migrations")?;
             enable_dialplan_login(&pool, &dialplan).await?;
@@ -193,8 +211,19 @@ async fn main() -> anyhow::Result<()> {
             if sip.sip_host.as_deref().is_none_or(str::is_empty) {
                 sip.sip_host = config::url_host(&site.public_url);
             }
+            let changed = accounts::sync_endpoints(&pool, &sip).await.context("matching accounts to SIP_MODE")?;
+            tracing::info!(mode = ?sip.sip_mode, srtp = sip.srtp(), changed, "SIP accounts follow the mode");
+            let ca = ca.load()?;
+            match &ca {
+                Some(ca) => tracing::info!(expires = %ca.not_after(), "signing phone certificates"),
+                None if sip.phone_tls() => {
+                    tracing::warn!("SIP_MODE=internet but no issuing CA in ISSUING_CA_DIR: phones can't be set up")
+                }
+                None => {}
+            }
             let state = http::AppState {
                 pool,
+                ca: ca.map(Arc::new),
                 pepper: Arc::new(pepper.load()?),
                 sip: Arc::new(sip),
                 sessions: Default::default(),
@@ -245,6 +274,15 @@ async fn main() -> anyhow::Result<()> {
                     println!("Household {id} removed.");
                 }
             }
+        }
+        Command::Account { db, cmd } => {
+            let pool = connect(&db).await?;
+            let (number, enabled) = match cmd {
+                AccountCmd::Disable { number } => (number, false),
+                AccountCmd::Enable { number } => (number, true),
+            };
+            admin::set_account_enabled(&pool, &number, enabled, None).await?;
+            println!("{number} turned {}.", if enabled { "on" } else { "off" });
         }
         Command::Parent { db, pepper, site, cmd } => {
             let pool = connect(&db).await?;

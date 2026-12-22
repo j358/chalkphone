@@ -16,6 +16,16 @@ export interface Plan {
   sets: [Key, string][]
   /** Issue fresh credentials and SET sip_user and sip_pass. */
   newPassword: boolean
+  /** Have the phone make a key and get its certificate signed (mutual TLS, tls-and-srtp.md §3). */
+  newCertificate: boolean
+}
+
+/** A certificate is renewed from 60 days before it expires (tls-and-srtp.md §3). */
+export const RENEW_DAYS = 60
+
+/** Days until the phone's certificate expires; null when it has none. */
+export function certDaysLeft(notAfter: string | null, now = Date.now()): number | null {
+  return notAfter === null ? null : Math.floor((Date.parse(notAfter) - now) / 86_400_000)
 }
 
 /** The phone already has this number's login (its password is never shown, only whether one is set). */
@@ -38,7 +48,13 @@ export function formFrom(shown: Shown): SetupForm {
  * (device-setup.md §2). Throws a message for the parent when the form can't work.
  */
 // Verifies: DS-PHN-005 (device-setup) [FR-PHN-019, FR-SEC-018] (send only changed keys; the Wi-Fi password only to the phone)
-export function planSetup(shown: Shown, f: SetupForm, number: string, server: { host: string; port: number }): Plan {
+export function planSetup(
+  shown: Shown,
+  f: SetupForm,
+  number: string,
+  server: { host: string; port: number; tls: boolean },
+  certNotAfter: string | null = null,
+): Plan {
   const sets: [Key, string][] = []
   const ssid = f.ssid.trim()
   if (!ssid) throw new Error('Type the name of the Wi‑Fi network the phone should use.')
@@ -60,7 +76,15 @@ export function planSetup(shown: Shown, f: SetupForm, number: string, server: { 
   if (f.keypad.trim() !== (shown.keypad ?? '')) sets.push(['keypad', f.keypad.trim()])
 
   if (shown.sip_host !== server.host) sets.push(['sip_host', server.host])
-  if ((shown.sip_port || '5060') !== String(server.port)) sets.push(['sip_port', String(server.port)])
+  // sip_tls is sent only when it changes, so firmware without the key still works with a LAN-only server.
+  // An unset port means 5061 over TLS, else 5060 (device-setup.md §2).
+  const tls = server.tls ? '1' : '0'
+  if ((shown.sip_tls || '0') !== tls) sets.push(['sip_tls', tls])
+  if ((shown.sip_port || (server.tls ? '5061' : '5060')) !== String(server.port)) sets.push(['sip_port', String(server.port)])
 
-  return { sets, newPassword: f.newLogin || !hasLogin(shown, number) }
+  const newPassword = f.newLogin || !hasLogin(shown, number)
+  // Only an internet-facing server needs one. A new login means another device, so it gets its own key too.
+  const left = certDaysLeft(certNotAfter)
+  const newCertificate = server.tls && (newPassword || left === null || left < RENEW_DAYS)
+  return { sets, newPassword, newCertificate }
 }

@@ -132,7 +132,7 @@
       "FR-SEC-013",
       "FR-SEC-019"
     ],
-    "status": "specified"
+    "status": "partial"
   },
   "DS-SEC-003": {
     "title": "Account data protection: email lookup hash, household name key",

@@ -80,7 +80,14 @@ export function PhoneSetupPage() {
     setError(null)
     let plan
     try {
-      plan = planSetup(shown, { ...form, newLogin: form.newLogin || mustRenew }, number, { host: server.data.host, port: server.data.port })
+      const account = phones.data?.find((a) => a.number === number)
+      plan = planSetup(
+        shown,
+        { ...form, newLogin: form.newLogin || mustRenew },
+        number,
+        { host: server.data.host, port: server.data.port, tls: server.data.tls },
+        account?.cert_not_after ?? null,
+      )
     } catch (e) {
       setError(message(e))
       return
@@ -96,6 +103,12 @@ export function PhoneSetupPage() {
         const c = await api.issueCredentials(number)
         await s.set('sip_user', c.username)
         await s.set('sip_pass', c.password)
+      }
+      if (plan.newCertificate) {
+        // The key stays on the phone; only its request and the signed certificate cross (FR-SEC-019).
+        const signed = await api.signCertificate(number, await s.csr())
+        await s.setDer('cert', signed.certificate)
+        await s.setDer('ca', signed.root_ca)
       }
       await s.commit()
       setMustRenew(false)

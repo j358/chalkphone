@@ -7,8 +7,17 @@ export const Account = z.object({
   kind: z.enum(['phone', 'contact']),
   enabled: z.boolean(),
   hotline: z.string().nullable(),
+  /** When the phone's latest TLS certificate expires (tls-and-srtp.md §3); null until one is signed. */
+  cert_not_after: z.string().nullable(),
 })
 export type Account = z.infer<typeof Account>
+
+export const SignedCertificate = z.object({
+  certificate: z.string(),
+  issuing_ca: z.string(),
+  root_ca: z.string(),
+  not_after: z.number(),
+})
 
 export const Grant = z.object({
   other: z.string(),
@@ -58,7 +67,7 @@ export const Link = z.object({
 export type Link = z.infer<typeof Link>
 
 /** Where phones reach Asterisk; `host` is null when the server doesn't know (no SIP_HOST or PUBLIC_URL). */
-export const SipServer = z.object({ host: z.string().nullable(), port: z.number() })
+export const SipServer = z.object({ host: z.string().nullable(), port: z.number(), tls: z.boolean() })
 export type SipServer = z.infer<typeof SipServer>
 
 const SignedIn = z.object({ names_locked: z.boolean() })
@@ -116,6 +125,10 @@ export const api = {
   setHotline: (number: string, hotline: string | null) =>
     call('PATCH', `/api/accounts/${enc(number)}`, null, { hotline }),
   removeAccount: (number: string) => call('DELETE', `/api/accounts/${enc(number)}`, null),
+  setEnabled: (number: string, enabled: boolean) =>
+    call('PUT', `/api/accounts/${enc(number)}/enabled`, null, { enabled }),
+  signCertificate: (number: string, csr: string) =>
+    call('POST', `/api/phones/${enc(number)}/certificate`, SignedCertificate, { csr }),
   issueCredentials: (number: string) => call('POST', `/api/accounts/${enc(number)}/credentials`, Credentials),
 
   grants: (number: string) => call('GET', `/api/accounts/${enc(number)}/grants`, z.array(Grant)),

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { formFrom, planSetup } from './phoneSetup'
 import type { Shown } from './serial'
 
-const server = { host: '192.0.2.7', port: 5060 }
+const server = { host: '192.0.2.7', port: 5060, tls: false }
 const blank: Shown = { wifi_pass_set: false, sip_pass_set: false }
 const done: Shown = {
   wifi_ssid: 'Home',
@@ -27,7 +27,7 @@ describe('planSetup', () => {
   })
 
   it('a phone already set up as this number sends nothing and keeps its password', () => {
-    expect(planSetup(done, formFrom(done), '2749', server)).toEqual({ sets: [], newPassword: false })
+    expect(planSetup(done, formFrom(done), '2749', server)).toEqual({ sets: [], newPassword: false, newCertificate: false })
   })
 
   it('keeps the board’s settings unless changed', () => {
@@ -40,14 +40,38 @@ describe('planSetup', () => {
   })
 
   it('a moved server updates the address without a new password', () => {
-    const p = planSetup(done, formFrom(done), '2749', { host: 'phones.example', port: 5070 })
-    expect(p).toEqual({ sets: [['sip_host', 'phones.example'], ['sip_port', '5070']], newPassword: false })
+    const p = planSetup(done, formFrom(done), '2749', { host: 'phones.example', port: 5070, tls: false })
+    expect(p).toEqual({ sets: [['sip_host', 'phones.example'], ['sip_port', '5070']], newPassword: false, newCertificate: false })
   })
 
   it('a new network needs its password, or open network, which clears the old one', () => {
     expect(() => planSetup(done, { ...formFrom(done), ssid: 'Cafe' }, '2749', server)).toThrow(/Wi‑Fi password/)
     const p = planSetup(done, { ...formFrom(done), ssid: 'Cafe', openNetwork: true }, '2749', server)
     expect(p.sets).toEqual([['wifi_ssid', 'Cafe'], ['wifi_pass', '']])
+  })
+
+  // Tests: DS-PHN-005 (device-setup) [FR-PHN-018] (an internet-facing server moves the phone to TLS on 5061)
+  it('an internet-facing server switches the phone to TLS, whose default port is 5061', () => {
+    const p = planSetup(done, formFrom(done), '2749', { host: '192.0.2.7', port: 5061, tls: true })
+    expect(p).toEqual({ sets: [['sip_tls', '1']], newPassword: false, newCertificate: true })
+    const back = planSetup({ ...done, sip_tls: '1' }, formFrom(done), '2749', server)
+    expect(back.sets).toEqual([['sip_tls', '0']])
+  })
+
+  it('a LAN-only server never sends sip_tls to a phone that lacks it', () => {
+    expect(planSetup(done, formFrom(done), '2749', server).sets).toEqual([])
+  })
+
+  // Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (a certificate only for an internet-facing server; renewed from 60 days)
+  it('gets a certificate when the server needs one and the phone has none, a new login, or under 60 days left', () => {
+    const net = { host: '192.0.2.7', port: 5061, tls: true }
+    const tls = { ...done, sip_tls: '1' }
+    const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString()
+    expect(planSetup(tls, formFrom(tls), '2749', net, null).newCertificate).toBe(true)
+    expect(planSetup(tls, formFrom(tls), '2749', net, inDays(400)).newCertificate).toBe(false)
+    expect(planSetup(tls, formFrom(tls), '2749', net, inDays(30)).newCertificate).toBe(true)
+    expect(planSetup({ ...tls, sip_user: '5600' }, formFrom(tls), '2749', net, inDays(400)).newCertificate).toBe(true)
+    expect(planSetup(done, formFrom(done), '2749', server, null).newCertificate).toBe(false)
   })
 
   it('needs a Wi-Fi name', () => {

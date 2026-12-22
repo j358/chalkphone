@@ -25,7 +25,7 @@ async fn db() -> Option<PgPool> {
 }
 
 fn sip() -> SipArgs {
-    SipArgs { sip_realm: "asterisk".into(), sip_transport: "transport-udp".into(), sip_host: None, sip_port: 5060 }
+    SipArgs::test(crate::config::SipMode::Lan, false)
 }
 
 fn email() -> String {
@@ -355,4 +355,80 @@ async fn share_link_name_follows_the_link() {
     let n2 = names::list(&pool, h2, Some(&k2)).await.unwrap().names;
     assert!(!n1.contains_key(&gran) && n1.contains_key(&phone));
     assert!(!n2.contains_key(&phone) && n2.contains_key(&gran));
+}
+
+// Tests: DS-SEC-002 (tls-front-door) [FR-SEC-004] (turned off: no registration, no calls; on again restores both)
+#[tokio::test]
+async fn turning_an_account_off_refuses_registration_and_calls() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let (other, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, accounts::Kind::Phone, &sip()).await.unwrap();
+    let max = |n: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i32>("SELECT max_contacts FROM public.ps_aors WHERE id = $1")
+                .bind(n)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let visible = |n: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM app.v_kind WHERE number = $1")
+                .bind(n)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!((max(phone.number.clone()).await, visible(phone.number.clone()).await), (1, 1));
+
+    // Another household can't, whatever the number.
+    assert!(matches!(
+        accounts::set_enabled(&pool, other, &phone.number, false).await,
+        Err(crate::error::AppError::NotFound)
+    ));
+    assert_eq!(max(phone.number.clone()).await, 1);
+
+    accounts::set_enabled(&pool, h, &phone.number, false).await.unwrap();
+    assert_eq!((max(phone.number.clone()).await, visible(phone.number.clone()).await), (0, 0));
+
+    admin::set_account_enabled(&pool, &phone.number, true, None).await.unwrap();
+    assert_eq!((max(phone.number.clone()).await, visible(phone.number.clone()).await), (1, 1));
+}
+
+// Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008, FR-SEC-010] (internet mode: new and existing endpoints on TLS with SRTP)
+#[tokio::test]
+async fn endpoints_follow_the_sip_mode() {
+    use crate::config::SipMode;
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, accounts::Kind::Phone, &sip()).await.unwrap();
+    let row = |n: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<String>, String, String)>(
+                "SELECT transport, media_encryption::text, media_encryption_optimistic::text
+                   FROM public.ps_endpoints WHERE id = $1",
+            )
+            .bind(n)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(row(phone.number.clone()).await, (None, "no".into(), "no".into()));
+
+    let net = SipArgs::test(SipMode::Internet, false);
+    assert!(accounts::sync_endpoints(&pool, &net).await.unwrap() >= 1);
+    assert_eq!(row(phone.number.clone()).await, (Some("transport-tls".into()), "sdes".into(), "no".into()));
+    let fresh = accounts::add(&pool, h, accounts::Kind::Contact, &net).await.unwrap();
+    assert_eq!(row(fresh.number.clone()).await, (Some("transport-tls".into()), "sdes".into(), "no".into()));
+
+    // Back to lan for the other tests sharing this database.
+    accounts::sync_endpoints(&pool, &sip()).await.unwrap();
+    assert_eq!(row(fresh.number).await, (None, "no".into(), "no".into()));
 }

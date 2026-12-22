@@ -33,6 +33,8 @@ pub struct Account {
     pub kind: String,
     pub enabled: bool,
     pub hotline: Option<String>,
+    /// When the phone's latest TLS certificate expires; None until the server has signed one.
+    pub cert_not_after: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Serialize)]
@@ -90,7 +92,7 @@ async fn owned_phone(pool: &PgPool, household: Uuid, number: &str) -> AppResult<
 
 pub async fn list(pool: &PgPool, household: Uuid, kind: Kind) -> AppResult<Vec<Account>> {
     Ok(sqlx::query_as(
-        "SELECT number, kind, enabled, hotline FROM app.accounts
+        "SELECT number, kind, enabled, hotline, cert_not_after FROM app.accounts
           WHERE household_id = $1 AND kind = $2 ORDER BY created_at",
     )
     .bind(household)
@@ -120,17 +122,38 @@ async fn write_realtime(
     .bind(crypto::md5_cred(number, &sip.sip_realm, password))
     .execute(&mut **tx)
     .await?;
-    // Caller ID carries the number only, never a name (FR-MGT-019).
-    sqlx::query(
+    // Caller ID carries the number only, never a name (FR-MGT-019). Transport and media encryption follow the
+    // server's mode (tls-and-srtp §1); the encryption literal comes from SipArgs, never from input.
+    sqlx::query(&format!(
         "INSERT INTO public.ps_endpoints (id, transport, aors, auth, context, disallow, allow, callerid,
-                                          direct_media, rtp_symmetric, force_rport, rewrite_contact)
-         VALUES ($1, $2, $1, $1, 'kidphone', 'all', 'g722,ulaw,alaw', '<' || $1 || '>', 'no', 'yes', 'yes', 'yes')",
-    )
+                                          direct_media, rtp_symmetric, force_rport, rewrite_contact,
+                                          media_encryption, media_encryption_optimistic)
+         VALUES ($1, $2, $1, $1, 'kidphone', 'all', 'g722,ulaw,alaw', '<' || $1 || '>', 'no', 'yes', 'yes', 'yes',
+                 '{}', 'no')",
+        sip.media_encryption()
+    ))
     .bind(number)
-    .bind(&sip.sip_transport)
+    .bind(sip.endpoint_transport())
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Brings every account's endpoint into line with the server's mode, so a mode change needs only a restart
+/// (tls-and-srtp §1). Returns how many endpoints changed.
+// Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-008, FR-SEC-010] (internet mode: every endpoint on TLS, SRTP required, never optimistic)
+pub async fn sync_endpoints(pool: &PgPool, sip: &SipArgs) -> sqlx::Result<u64> {
+    let enc = sip.media_encryption();
+    let n = sqlx::query(&format!(
+        "UPDATE public.ps_endpoints SET transport = $1, media_encryption = '{enc}', media_encryption_optimistic = 'no'
+          WHERE id IN (SELECT number FROM app.accounts)
+            AND (transport IS DISTINCT FROM $1 OR media_encryption IS DISTINCT FROM '{enc}'
+                 OR media_encryption_optimistic IS DISTINCT FROM 'no')"
+    ))
+    .bind(sip.endpoint_transport())
+    .execute(pool)
+    .await?;
+    Ok(n.rows_affected())
 }
 
 /// Adds a phone or contact with a fresh number. The account has no usable password until credentials are
@@ -147,7 +170,7 @@ pub async fn add(pool: &PgPool, household: Uuid, kind: Kind, sip: &SipArgs) -> A
         .await?;
     write_realtime(&mut tx, &number, sip, &crypto::sip_password()).await?;
     tx.commit().await?;
-    Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None })
+    Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None, cert_not_after: None })
 }
 
 /// Issues a new SIP password, returned once. The previous device's password stops working.
@@ -165,6 +188,42 @@ pub async fn issue_credentials(pool: &PgPool, household: Uuid, number: &str, sip
         return Err(anyhow::anyhow!("account {number} has no ps_auths row").into());
     }
     Ok(Credentials { username: number.into(), password: password.to_string(), realm: sip.sip_realm.clone() })
+}
+
+/// Turns one of the household's accounts off or on (tls-and-srtp §5). Off: the dialplan views refuse its calls
+/// both ways, and the `accounts_enabled_aor` trigger makes Asterisk refuse its REGISTER. On again needs no new
+/// credentials.
+// Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-004] (a parent turns off only their own household's accounts)
+pub async fn set_enabled(pool: &PgPool, household: Uuid, number: &str, enabled: bool) -> AppResult<()> {
+    check_number(number)?;
+    let n = sqlx::query("UPDATE app.accounts SET enabled = $3 WHERE number = $1 AND household_id = $2")
+        .bind(number)
+        .bind(household)
+        .bind(enabled)
+        .execute(pool)
+        .await?;
+    if n.rows_affected() == 0 { Err(AppError::NotFound) } else { Ok(()) }
+}
+
+/// Signs a certificate request from one of the household's phones and records its expiry (tls-and-srtp §3).
+pub async fn sign_phone_certificate(
+    pool: &PgPool,
+    household: Uuid,
+    number: &str,
+    ca: &crate::pki::Ca,
+    csr_der: &[u8],
+) -> AppResult<crate::pki::Signed> {
+    owned_phone(pool, household, number).await?;
+    let signed = ca.sign_phone(number, csr_der, time::OffsetDateTime::now_utc())?;
+    let not_after = chrono::DateTime::from_timestamp(signed.not_after.unix_timestamp(), 0)
+        .ok_or_else(|| anyhow::anyhow!("certificate expiry out of range"))?;
+    sqlx::query("UPDATE app.accounts SET cert_not_after = $2 WHERE number = $1")
+        .bind(number)
+        .bind(not_after)
+        .execute(pool)
+        .await?;
+    tracing::info!(number, %not_after, "phone certificate signed");
+    Ok(signed)
 }
 
 // Verifies: DS-MGT-001 (management-api) [FR-MGT-005] (removal cascades; realtime rows go by trigger)

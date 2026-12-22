@@ -13,6 +13,7 @@ import { LoginPanel } from './account/LoginPanel'
 import { SetupPanel } from './account/SetupPanel'
 import { SharePanel } from './account/SharePanel'
 import { RemovePanel } from './account/RemovePanel'
+import { TurnOffPanel } from './account/TurnOffPanel'
 import { SpeedDialsPanel } from './account/SpeedDialsPanel'
 
 /** A phone's or contact's page (web-app.md §1: Phone detail, Contacts). */
@@ -46,7 +47,7 @@ export function AccountPage({ kind }: { kind: Kind }) {
       <NameEditor number={number} className="-mt-3 mb-4" />
       <div className="grid gap-5 md:grid-cols-2 md:items-start">
         <div className="flex flex-col gap-5">
-          {kind === 'phone' && <SetupPanel number={number} />}
+          {kind === 'phone' && <SetupPanel number={number} certNotAfter={account.cert_not_after} />}
           {kind === 'phone' && <HotlinePanel account={account} grants={grants} />}
           {kind === 'phone' && <SpeedDialsPanel phone={number} grants={grants} />}
           {kind === 'contact' && <LoginPanel kind="contact" number={number} />}
@@ -56,6 +57,7 @@ export function AccountPage({ kind }: { kind: Kind }) {
           <SharePanel kind={kind} number={number} />
           {/* Interim: until phone setup over USB serial (DS-PHN-005) sends the login to the phone. */}
           {kind === 'phone' && <LoginPanel kind="phone" number={number} />}
+          <TurnOffPanel kind={kind} number={number} enabled={account.enabled} />
           <RemovePanel kind={kind} number={number} />
         </div>
       </div>
