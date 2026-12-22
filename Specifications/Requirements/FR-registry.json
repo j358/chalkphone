@@ -1148,8 +1148,8 @@
     "status": "implemented"
   },
   "FR-SEC-007": {
-    "title": "Internet-facing server: nothing on a home network is made internet-reachable",
-    "label": "nothing-at-home",
+    "title": "Internet-facing server: no path into any network it shares",
+    "label": "isolated-from-home",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
       "Backend/Asterisk"

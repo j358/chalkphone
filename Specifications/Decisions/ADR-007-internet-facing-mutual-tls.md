@@ -7,7 +7,7 @@ Accepted (2026-10-28), amended 2026-12-22 (see [Amendments](#amendments)). Super
 Phones and parents' mobiles should work from anywhere, without strangers reaching Asterisk's SIP parser and without putting a home network within reach of the internet. Port‑forwarding SIP to a host at home was dropped: an internet‑facing bug would put an attacker on the home LAN next to family data, and home networks often can't isolate one server from the family's other devices.
 
 ## Decision
-- **Where:** an internet‑facing server runs outside any home network (a small cloud host), never on a home LAN ([FR-SEC-007](../Requirements/domain/security-and-privacy.md#2-exposure)).
+- **Where:** outside any home network (a small cloud host), or in an isolated segment of one that meets [FR-SEC-007](../Requirements/domain/security-and-privacy.md#2-exposure) (amended 2026‑12‑22).
 - **Front door:** SIP over TLS on 5061 with **mutual TLS** (client certificates required). No 5060.
 - **Audio:** SRTP (SDES keys inside TLS) and `strictrtp`.
 - **Identity:** a hostname. Server and client certificates both from a private ChalkPhone CA, one client certificate per device (amended 2026‑12‑22).
@@ -34,5 +34,7 @@ A public SIP provider can't demand client certificates; ChalkPhone can, because 
 ## Amendments
 
 **2026‑12‑22: the server certificate comes from the ChalkPhone CA, not Let's Encrypt.** Every device the server accepts is set up by us, so each one can be given the ChalkPhone root at setup at no extra cost. That removes the owned domain, the DNS API and the renewal timer from SIP. A public CA would add no trust for devices that must already hold our client certificate. Let's Encrypt stays for the web app ([ADR-015](ADR-015-lan-https-front-door.md)).
+
+**2026‑12‑22: a home network is allowed, isolated.** Mutual TLS and SRTP make the SIP front door safe to expose; what's left is what a compromised server could reach. FR-SEC-007 now sets the conditions for running on a home network: an isolated segment enforced by the network, only the service ports forwarded, administration only over a VPN, and a reachability test before forwarding ([tls-and-srtp §6](../Design/backend/tls-and-srtp.md#6-isolation-from-home-networks)).
 
 **2026‑12‑22: Linphone can't present a client certificate.** liblinphone reads a client certificate and key only as file paths (`client_cert_chain`, `client_cert_key`), and provisioning XML can only set config strings. Linphone for iOS has no certificate import or setting. This comes from a source review of liblinphone and linphone‑iphone `master`, and the app's account screens. The gate above fails. Kids' phones keep mutual TLS. Parents' mobiles on an internet‑facing server are **paused**; the likely route is the WireGuard fallback *(TBD, new ADR)*.
