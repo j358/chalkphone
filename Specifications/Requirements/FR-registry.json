@@ -1354,7 +1354,7 @@
       "DS-OPS-001"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   },
   "FR-OPS-002": {
     "title": "A backup has been restored and calls work against it",
@@ -1367,7 +1367,7 @@
       "DS-OPS-001"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   },
   "FR-OPS-003": {
     "title": "Internet-facing server: one script builds it from a bare Debian image",

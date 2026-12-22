@@ -432,3 +432,29 @@ async fn endpoints_follow_the_sip_mode() {
     accounts::sync_endpoints(&pool, &sip()).await.unwrap();
     assert_eq!(row(fresh.number).await, (None, "no".into(), "no".into()));
 }
+
+// Tests: DS-MGT-002 (data-model) [FR-CAL-002] (a database restored without its roles gets the dialplan role and grants back)
+#[tokio::test]
+async fn dialplan_role_is_remade_after_a_restore_without_roles() {
+    let Some(pool) = db().await else { return };
+    let args = crate::config::DialplanArgs { dialplan_db_password: Some("ab".repeat(24)) };
+    let exists = || async {
+        sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT r.rolcanlogin,
+                    has_table_privilege('chalkphone_dialplan', 'app.v_can_call', 'SELECT'),
+                    has_table_privilege('chalkphone_dialplan', 'app.accounts', 'SELECT')
+               FROM pg_roles r WHERE r.rolname = 'chalkphone_dialplan'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+    // What a plain pg_dump restore into a fresh server leaves: the migration marked as run, no role.
+    sqlx::query("DROP OWNED BY chalkphone_dialplan").execute(&pool).await.unwrap();
+    sqlx::query("DROP ROLE chalkphone_dialplan").execute(&pool).await.unwrap();
+    assert_eq!(exists().await, None);
+    crate::enable_dialplan_login(&pool, &args).await.unwrap();
+    assert_eq!(exists().await, Some((true, true, false)), "logs in, reads the views, not the tables");
+    crate::enable_dialplan_login(&pool, &args).await.unwrap(); // and again at the next start
+    assert_eq!(exists().await, Some((true, true, false)));
+}

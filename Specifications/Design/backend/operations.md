@@ -2,18 +2,20 @@
 
 > **Realises:** [FR-OPS-001 to FR-OPS-005](../../Requirements/domain/operations.md)
 >
-> **Status:** specified, not built.
+> **Status:** partial. Backups and the restore drill run on a test server, from scripts kept with the deploy configuration (outside this repo); no off‑server copy yet. The registration alert is built (§3). Provisioning (§2) isn't.
 
 ## 1. Backups
 
 | | |
 |---|---|
-| What | `pg_dump -Fc` of the whole database (app schema and Asterisk realtime tables) |
+| What | The whole database (app schema and Asterisk realtime tables) and the cluster's roles without passwords (`pg_dumpall --roles-only --no-role-passwords`). The email pepper file is kept with it, apart from the dumps |
 | When | Nightly, from a systemd timer or cron on the host |
 | Where | Off the server's disk: another machine on a LAN‑only server, object storage for an internet‑facing one |
 | Retention | 14 nightly ([FR-OPS-001](../../Requirements/domain/operations.md#1-backups)) |
 
 **Restore test** ([FR-OPS-002](../../Requirements/domain/operations.md#1-backups)): restore into a fresh Postgres container, point a scratch Asterisk at it, register a softphone, place a call. This doubles as the rehearsal for moving a server.
+
+**Roles:** roles belong to the Postgres server, not the database, so a plain `pg_dump` lacks `chalkphone_dialplan`. The migration that made it is marked as run in the restored data, so it won't run again. The web service therefore makes the role and its grants at every start if they are missing, then sets its password. A database restored without roles still works.
 
 ## 2. Rebuild
 

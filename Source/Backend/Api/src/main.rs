@@ -182,8 +182,17 @@ fn print_households(list: &[admin::HouseholdSummary]) {
     }
 }
 
-/// Lets the dialplan's read-only role log in with the password Asterisk was given. Without it every lookup
-/// fails, and the dialplan refuses every call.
+/// What the dialplan's read-only role may read. The migration that made the role grants the same; they are
+/// granted again at every start because roles live outside the database: a database restored from a dump into
+/// a fresh server has the migration marked as run but no role and no grants (operations.md §1).
+const DIALPLAN_GRANTS: &[&str] = &[
+    "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'chalkphone_dialplan') THEN CREATE ROLE chalkphone_dialplan NOLOGIN; END IF; END $$",
+    "GRANT USAGE ON SCHEMA app TO chalkphone_dialplan",
+    "GRANT SELECT ON app.v_kind, app.v_speed_dial, app.v_hotline, app.v_is_emergency, app.v_can_call, app.v_can_receive TO chalkphone_dialplan",
+];
+
+/// Lets the dialplan's read-only role log in with the password Asterisk was given, making the role and its
+/// grants first if they are missing. Without it every lookup fails, and the dialplan refuses every call.
 // Verifies: DS-MGT-002 (data-model) [FR-CAL-002] (the dialplan's role can log in, read-only)
 async fn enable_dialplan_login(pool: &PgPool, args: &DialplanArgs) -> anyhow::Result<()> {
     let Some(pw) = args.dialplan_db_password.as_deref().map(str::trim) else {
@@ -191,10 +200,15 @@ async fn enable_dialplan_login(pool: &PgPool, args: &DialplanArgs) -> anyhow::Re
         return Ok(());
     };
     anyhow::ensure!(config::dialplan_password_ok(pw), "DIALPLAN_DB_PASSWORD must be 32-128 hex characters (openssl rand -hex 24)");
+    let mut tx = pool.begin().await?;
+    for sql in DIALPLAN_GRANTS {
+        sqlx::query(sql).execute(&mut *tx).await.context("making the dialplan role and its grants")?;
+    }
     sqlx::query(&format!("ALTER ROLE chalkphone_dialplan WITH LOGIN PASSWORD '{pw}'"))
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .context("enabling the dialplan role")?;
+    tx.commit().await?;
     Ok(())
 }
 
