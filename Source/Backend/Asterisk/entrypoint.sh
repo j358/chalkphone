@@ -15,7 +15,9 @@ lan) ;;
 internet)
     case "$SIP_TLS" in
         no|mutual) SIP_TLS=mutual ;;
-        *) echo "entrypoint: SIP_MODE=internet needs SIP_TLS=mutual (or unset), not $SIP_TLS" >&2; exit 1 ;;
+        yes) echo "entrypoint: SIP_MODE=internet uses SIP_TLS=mutual; ignoring SIP_TLS=yes (a lan-mode setting)" >&2
+             SIP_TLS=mutual ;;
+        *) echo "entrypoint: SIP_TLS must be no, yes or mutual, not $SIP_TLS" >&2; exit 1 ;;
     esac
     ;;
 *) echo "entrypoint: SIP_MODE must be lan or internet" >&2; exit 1 ;;
