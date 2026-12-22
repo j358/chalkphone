@@ -403,7 +403,13 @@ def main() -> int:
     ok, why = refused_without(f"{WORK}/other/stranger.crt", f"{WORK}/other/stranger.key", a, pw[a])
     check("a certificate from another CA: nothing answers", ok, why)
 
-    ua_a, ua_b = UA(a, pw[a], *cert[a]), UA(b, pw[b], *cert[b])
+    try:
+        ua_a, ua_b = UA(a, pw[a], *cert[a]), UA(b, pw[b], *cert[b])
+    except (ssl.SSLError, OSError) as e:
+        # A certificate the client can't even load (a broken key) or a handshake that fails: everything after
+        # needs both phones connected, so stop here with a count rather than a traceback.
+        check("phones connect with their certificates", False, f"{type(e).__name__}: {e}")
+        return summary()
     check("server certificate checks out against the ChalkPhone root and its name", True)
     # Tests: DS-SEC-001 (sip-access) [FR-SEC-002] (the certificate is a gate, not an identity: the password still counts)
     wrong = UA(a, "not the password", *cert[a])
@@ -453,6 +459,10 @@ def main() -> int:
 
     ua_a.close()
     ua_b.close()
+    return summary()
+
+
+def summary() -> int:
     print(f"\n{results.count(True)} passed, {results.count(False)} failed")
     return 0 if all(results) else 1
 
