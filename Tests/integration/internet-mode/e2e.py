@@ -7,6 +7,7 @@ small SIP-over-TLS client: no 5060, no handshake without a ChalkPhone certificat
 both legs, and turning an account off.
 """
 import base64
+import http.server
 import hashlib
 import http.cookiejar
 import json
@@ -30,6 +31,32 @@ ROOT = f"{WORK}/root.crt"  # the ChalkPhone root; the server's certificate must 
 PW = "e2e parent password"
 
 results: list[bool] = []
+
+
+class Alerts(http.server.BaseHTTPRequestHandler):
+    """Takes the registration alerts the web service posts (ALERT_URL in run.sh)."""
+    got: "queue.Queue[str]" = queue.Queue()
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        Alerts.got.put(self.rfile.read(n).decode(errors="replace"))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def wait_alert(text: str, timeout: float) -> str | None:
+    until = time.time() + timeout
+    while time.time() < until:
+        try:
+            msg = Alerts.got.get(timeout=max(0.1, until - time.time()))
+        except queue.Empty:
+            return None
+        if text in msg:
+            return msg
+    return None
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -327,6 +354,8 @@ def refused_without(cert: str | None, key: str | None, user: str, password: str)
 
 
 def main() -> int:
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Alerts)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
     api = Api()
     for _ in range(60):
         try:
@@ -406,6 +435,15 @@ def main() -> int:
           f"caller got {r.code if r else 'nothing'}")
     api.ok("PUT", f"/api/accounts/{b}/enabled", {"enabled": True})
     check("turned on again: registers with no new setup", ua_b.register() == 200)
+
+    # Tests: DS-OPS-001 (operations) [FR-OPS-005] (the operator hears when a registered phone stops registering, and when it's back)
+    time.sleep(3)  # the watch sees it registered
+    ua_b.register(expires=0)
+    msg = wait_alert(f"phone {b} hasn't been registered", 20)
+    check("a phone that stops registering is reported", msg is not None, msg or "no alert in 20 s")
+    ua_b.register()
+    msg = wait_alert(f"phone {b} is registered again", 10)
+    check("and reported again when it's back", msg is not None, msg or "no alert in 10 s")
 
     ua_a.close()
     ua_b.close()

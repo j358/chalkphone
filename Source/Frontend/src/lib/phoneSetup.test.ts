@@ -74,6 +74,19 @@ describe('planSetup', () => {
     expect(planSetup(done, formFrom(done), '2749', server, null).newCertificate).toBe(false)
   })
 
+  // Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (the phone's own SHOW also decides: no certificate, no root, or under 60 days)
+  it('gets a certificate when the phone itself lacks one or the root, even if the server recorded one', () => {
+    const net = { host: '192.0.2.7', port: 5061, tls: true }
+    const tls = { ...done, sip_tls: '1' }
+    const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString()
+    const day = (d: number) => inDays(d).slice(0, 10)
+    const plan = (s: typeof tls & { cert_not_after?: string | null; ca_set?: boolean }) => planSetup(s, formFrom(s), '2749', net, inDays(400)).newCertificate
+    expect(plan({ ...tls, cert_not_after: day(400), ca_set: true })).toBe(false)
+    expect(plan({ ...tls, cert_not_after: null, ca_set: true })).toBe(true)
+    expect(plan({ ...tls, cert_not_after: day(30), ca_set: true })).toBe(true)
+    expect(plan({ ...tls, cert_not_after: day(400), ca_set: false })).toBe(true)
+  })
+
   it('needs a Wi-Fi name', () => {
     expect(() => planSetup(blank, formFrom(blank), '2749', server)).toThrow(/name of the Wi‑Fi/)
   })

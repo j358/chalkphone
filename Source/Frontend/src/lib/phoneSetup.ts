@@ -84,7 +84,12 @@ export function planSetup(
 
   const newPassword = f.newLogin || !hasLogin(shown, number)
   // Only an internet-facing server needs one. A new login means another device, so it gets its own key too.
+  // Renew when the server's record or the phone itself says the certificate is missing or ending, or the phone
+  // lacks the root. Older firmware doesn't report cert or ca in SHOW (undefined): the server's record decides.
   const left = certDaysLeft(certNotAfter)
-  const newCertificate = server.tls && (newPassword || left === null || left < RENEW_DAYS)
+  const onPhone = shown.cert_not_after === undefined ? left : certDaysLeft(shown.cert_not_after)
+  const newCertificate =
+    server.tls &&
+    (newPassword || left === null || left < RENEW_DAYS || onPhone === null || onPhone < RENEW_DAYS || shown.ca_set === false)
   return { sets, newPassword, newCertificate }
 }

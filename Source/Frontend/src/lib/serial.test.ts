@@ -49,6 +49,13 @@ describe('SetupSession', () => {
     })
   })
 
+  it('reads the certificate and root lines of SHOW: a date when set, the bare word when not', async () => {
+    const set = phone((cmd) => (cmd === 'SHOW' ? ['sip_user 2749', 'cert 2029-12-20', 'ca 2046-12-15', 'OK'] : null)).s
+    expect(await set.show()).toMatchObject({ sip_user: '2749', cert_not_after: '2029-12-20', ca_set: true })
+    const unset = phone((cmd) => (cmd === 'SHOW' ? ['sip_user 2749', 'cert', 'ca', 'OK'] : null)).s
+    expect(await unset.show()).toMatchObject({ cert_not_after: null, ca_set: false })
+  })
+
   it('percent-encodes SET values, clears with no value, and turns ERR into a readable reason', async () => {
     const { s, sent } = phone((cmd) => (cmd.startsWith('SET keypad') ? ['ERR out of range'] : cmd === 'COMMIT' ? ['ERR missing wifi_ssid'] : ['OK']))
     await s.set('wifi_ssid', 'Café & Co 5G')
