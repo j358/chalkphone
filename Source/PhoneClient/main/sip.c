@@ -18,17 +18,17 @@
 #include "sip.h"
 
 #include <fcntl.h>
+#include <time.h>
 #include "esp_tls.h"
 #include "mbedtls/ssl.h"
-#if CONFIG_CHALKPHONE_SIP_TLS_INSECURE
-#define TLS_CERT_NOTE   ", server certificate NOT checked"
-#else
+#include "mbedtls/base64.h"
+#if !CONFIG_CHALKPHONE_SIP_TLS_INSECURE
 #include "esp_crt_bundle.h"
-#define TLS_CERT_NOTE   ""
 #endif
 
 static const char *TAG = "sip";
 
+#define TIME_KNOWN      1767225600          // 2026-01-01: a clock before this is still at its 1970 start
 #define SIP_BUF         4096                // an INVITE with SDP is ~1.2 KB; leave room
 #define T1_MS           500                 // RFC 3261 retransmit timers (UDP)
 #define T2_MS           4000
@@ -41,10 +41,11 @@ static const char *TAG = "sip";
 #define LOOP_MAX_WAIT_MS 100                // poll the event queue at least this often
 #define TLS_CONNECT_MS  10000
 #define TLS_WRITE_MS    2000                // give up on a stalled TLS write
+#define KEEPALIVE_MS    30000               // TLS: a CRLF ping after this long without sending (RFC 5626 4.4.1)
 #define USER_AGENT      "User-Agent: ChalkPhone/0.2\r\n"
 #define ALLOW           "Allow: INVITE, ACK, BYE, CANCEL, OPTIONS\r\n"
 
-typedef enum { EV_NET_UP, EV_NET_DOWN, EV_ANSWER, EV_HANGUP, EV_DIAL } ev_type_t;
+typedef enum { EV_NET_UP, EV_NET_DOWN, EV_ANSWER, EV_HANGUP, EV_DIAL, EV_TEST_DROP } ev_type_t;
 typedef struct {
     ev_type_t type;
     char arg[32];       // EV_NET_UP: our IP; EV_DIAL: the extension
@@ -70,6 +71,7 @@ static int s_sock = -1;                     // UDP (always bound; the only trans
 static esp_tls_t *s_tls;                    // TLS: the one connection to the server, all SIP goes over it
 static int s_tls_fd = -1;
 static int s_tls_port;                      // our end of it, for Via and Contact
+static int64_t s_tls_tx_at;                 // last write: a keepalive ping goes after KEEPALIVE_MS of quiet
 static char s_rx[2 * SIP_BUF + 1];          // TLS: bytes received, not yet a whole message
 static int s_rx_len;
 static struct sockaddr_in s_server;
@@ -100,6 +102,7 @@ static struct {
     char name[64];              // the other party, for display and logs
     char ext[32];               // the other party's user part, for calling back
     unsigned long sdp_session;
+    uint8_t tx_key[30];         // our SRTP master key and salt for this call (SDES), sent in our SDP
     int64_t ring_started;
 } s_call;
 
@@ -207,6 +210,7 @@ static void tls_send(const char *msg, int len)
         int n = esp_tls_conn_write(s_tls, msg + done, len - done);
         if (n > 0) {
             done += n;
+            s_tls_tx_at = now_ms();
         } else if ((n == ESP_TLS_ERR_SSL_WANT_WRITE || n == ESP_TLS_ERR_SSL_WANT_READ) && now_ms() < until) {
             vTaskDelay(pdMS_TO_TICKS(5));
         } else {
@@ -453,6 +457,7 @@ static void respond(const char *req, const struct sockaddr_in *to, int code, con
 static void set_call_status(call_state_t st, const sip_media_t *media, int status)
 {
     s_call.state = st;
+    memcpy(s_call.media.tx_key, s_call.tx_key, sizeof(s_call.tx_key));   // media is always &s_call.media
     if (s_cfg.on_call) {
         const sip_call_info_t info = {
             .state = st, .media = media, .name = s_call.name, .ext = s_call.ext, .status = status,
@@ -516,6 +521,7 @@ static bool parse_sdp(const char *msg, sip_media_t *m)
     char sess_ip[16] = "", media_ip[16] = "";
     int port = 0, pt = -1;
     int audio = 0;      // 0 before our m=audio line, 1 inside its section, 2 after it
+    bool savp = false, crypto = false;
 
     for (const char *line = body + 4; *line; ) {
         const char *le = strpbrk(line, "\r\n");
@@ -529,6 +535,10 @@ static bool parse_sdp(const char *msg, sip_media_t *m)
                 port = atoi(l + 8);
                 bool g722 = false, pcmu = false, pcma = false;
                 const char *p = strstr(l, "RTP/AVP");
+                if (!p && (p = strstr(l, "RTP/SAVP")) != NULL) {
+                    savp = true;
+                    p++;        // same length as "RTP/AVP" after this
+                }
                 for (p = p ? p + 7 : ""; *p; ) {
                     char *end;
                     long v = strtol(p, &end, 10);
@@ -543,6 +553,20 @@ static bool parse_sdp(const char *msg, sip_media_t *m)
                 pt = g722 ? 9 : (pcmu ? 0 : (pcma ? 8 : -1));
             } else if (audio == 1) {
                 audio = 2;
+            }
+        } else if (audio == 1 && !crypto && strncmp(l, "a=crypto:", 9) == 0) {
+            // a=crypto:<tag> AES_CM_128_HMAC_SHA1_80 inline:<key and salt, base64>[|lifetime][|MKI]
+            int tag = 0;
+            char b64[48] = "";
+            size_t klen = 0;
+            if (sscanf(l + 9, "%d AES_CM_128_HMAC_SHA1_80 inline:%47[A-Za-z0-9+/=]", &tag, b64) == 2 &&
+                mbedtls_base64_decode(m->rx_key, sizeof(m->rx_key), &klen, (const unsigned char *)b64,
+                                      strlen(b64)) == 0 && klen == sizeof(m->rx_key)) {
+                const char *mki = strchr(l, '|');
+                if (!mki || !strchr(mki + 1, ':')) {    // an MKI ("|1:4") isn't supported; a lifetime is fine
+                    m->crypto_tag = tag;
+                    crypto = true;
+                }
             }
         } else if (strncmp(l, "c=IN IP4 ", 9) == 0) {
             char *dst = audio == 1 ? media_ip : (audio == 0 ? sess_ip : NULL);
@@ -559,9 +583,17 @@ static bool parse_sdp(const char *msg, sip_media_t *m)
     if (port <= 0 || pt < 0 || !ip[0]) {
         return false;
     }
+    // SRTP must be offered whole (SAVP with a key we can use), and is required when the server requires it:
+    // a call never falls back to clear audio by itself (DS-SEC-002 section 4).
+    if (savp != crypto || (s_cfg.srtp && !savp)) {
+        ESP_LOGW(TAG, "SDP refused: %s", savp ? "RTP/SAVP without a usable AES_CM_128_HMAC_SHA1_80 key"
+                                              : "clear RTP, and this server requires SRTP");
+        return false;
+    }
     strlcpy(m->ip, ip, sizeof(m->ip));
     m->port = port;
     m->pt = pt;
+    m->srtp = savp;
     return true;
 }
 
@@ -571,39 +603,59 @@ static const char *codec_rtpmap(int pt)
     return pt == 9 ? "G722" : (pt == 8 ? "PCMA" : "PCMU");
 }
 
+/* Our SDES line: a=crypto:<tag> AES_CM_128_HMAC_SHA1_80 inline:<our key and salt> (RFC 4568). */
+static void crypto_line(char *out, size_t n, int tag)
+{
+    unsigned char b64[48];
+    size_t len = 0;
+    mbedtls_base64_encode(b64, sizeof(b64), &len, s_call.tx_key, sizeof(s_call.tx_key));
+    snprintf(out, n, "a=crypto:%d AES_CM_128_HMAC_SHA1_80 inline:%s\r\n", tag, (const char *)b64);
+}
+
 static void our_sdp(char *out, size_t n)
 {
     int pt = s_call.media.pt;
+    char crypto[96] = "";
+    if (s_call.media.srtp) {
+        crypto_line(crypto, sizeof(crypto), s_call.media.crypto_tag);     // answer with the tag we accepted
+    }
     snprintf(out, n,
         "v=0\r\n"
         "o=ChalkPhone %lu 1 IN IP4 %s\r\n"
         "s=ChalkPhone\r\n"
         "c=IN IP4 %s\r\n"
         "t=0 0\r\n"
-        "m=audio %d RTP/AVP %d\r\n"
+        "m=audio %d %s %d\r\n"
         "a=rtpmap:%d %s/8000\r\n"
+        "%s"
         "a=ptime:20\r\n"
         "a=sendrecv\r\n",
-        s_call.sdp_session, s_local_ip, s_local_ip, s_cfg.rtp_port, pt, pt, codec_rtpmap(pt));
+        s_call.sdp_session, s_local_ip, s_local_ip, s_cfg.rtp_port, s_call.media.srtp ? "RTP/SAVP" : "RTP/AVP", pt,
+        pt, codec_rtpmap(pt), crypto);
 }
 
 /* Our offer for an outgoing call: G.722 first, then G.711. */
 // Verifies: DS-PHN-003 (sip-ua) [FR-CAL-019, FR-CAL-020] (offer G.722 first, then PCMU and PCMA)
 static void offer_sdp(char *out, size_t n)
 {
+    char crypto[96] = "";
+    if (s_cfg.srtp) {
+        crypto_line(crypto, sizeof(crypto), 1);
+    }
     snprintf(out, n,
         "v=0\r\n"
         "o=ChalkPhone %lu 1 IN IP4 %s\r\n"
         "s=ChalkPhone\r\n"
         "c=IN IP4 %s\r\n"
         "t=0 0\r\n"
-        "m=audio %d RTP/AVP 9 0 8\r\n"
+        "m=audio %d %s 9 0 8\r\n"
         "a=rtpmap:9 G722/8000\r\n"
         "a=rtpmap:0 PCMU/8000\r\n"
         "a=rtpmap:8 PCMA/8000\r\n"
+        "%s"
         "a=ptime:20\r\n"
         "a=sendrecv\r\n",
-        s_call.sdp_session, s_local_ip, s_local_ip, s_cfg.rtp_port);
+        s_call.sdp_session, s_local_ip, s_local_ip, s_cfg.rtp_port, s_cfg.srtp ? "RTP/SAVP" : "RTP/AVP", crypto);
 }
 
 /* The URI inside a Contact header value ("<sip:x@y>;params" or "sip:x@y;params"). */
@@ -745,11 +797,13 @@ static void on_invite(const char *req, const struct sockaddr_in *from)
     s_call.media = media;
     s_call.local_cseq = esp_random() & 0xFFFF;
     s_call.sdp_session = esp_random() & 0x7FFFFFFF;
+    esp_fill_random(s_call.tx_key, sizeof(s_call.tx_key));     // a fresh SRTP key for every call
     s_call.ring_started = now_ms();
 
     ist_begin(req, from);
     ist_respond(180, "Ringing", NULL, NULL);
-    ESP_LOGI(TAG, "Incoming call from %s (%s, RTP %s:%d)", s_call.name, codec_rtpmap(media.pt), media.ip,
+    ESP_LOGI(TAG, "Incoming call from %s (%s%s, RTP %s:%d)", s_call.name, codec_rtpmap(media.pt),
+             media.srtp ? ", SRTP" : "", media.ip,
              media.port);
     set_call(CALL_RINGING, NULL);
 }
@@ -994,7 +1048,7 @@ static void on_invite_response(const char *resp, int status)
             end_call_status("no usable audio in the answer", 488);
         } else {
             s_call.media = media;
-            ESP_LOGI(TAG, "Call to %s answered (%s)", s_call.ext, codec_rtpmap(media.pt));
+            ESP_LOGI(TAG, "Call to %s answered (%s%s)", s_call.ext, codec_rtpmap(media.pt), media.srtp ? ", SRTP" : "");
             set_call(CALL_ACTIVE, &s_call.media);
         }
         return;
@@ -1048,6 +1102,7 @@ static void do_dial(const char *ext)
     s_call.peer = s_server;
     s_call.local_cseq = esp_random() & 0xFFFF;
     s_call.sdp_session = esp_random() & 0x7FFFFFFF;
+    esp_fill_random(s_call.tx_key, sizeof(s_call.tx_key));     // a fresh SRTP key for every call
 
     ESP_LOGI(TAG, "Calling %s", ext);
     send_invite(NULL);
@@ -1140,16 +1195,42 @@ static bool tls_connect(void)
 {
     esp_tls_cfg_t cfg = {
         .timeout_ms = TLS_CONNECT_MS,
-#if !CONFIG_CHALKPHONE_SIP_TLS_INSECURE
-        .crt_bundle_attach = esp_crt_bundle_attach,
-#endif
     };
+    // The server: against the ChalkPhone root from setup, which also checks its name (an IP matches an IP SAN).
+    // Without one, public CAs, or on a test build, nothing at all.
+    const char *check = "server checked against the ChalkPhone root";
+    if (s_cfg.ca) {
+        cfg.cacert_buf = s_cfg.ca;
+        cfg.cacert_bytes = s_cfg.ca_len;
+    } else {
+#if CONFIG_CHALKPHONE_SIP_TLS_INSECURE
+        check = "server certificate NOT checked";       // esp-tls skips the check when given no CA
+#else
+        cfg.crt_bundle_attach = esp_crt_bundle_attach;
+        check = "server checked against public CAs";
+#endif
+    }
+    if (s_cfg.cert && s_cfg.key) {      // mutual TLS: the server asks for it
+        cfg.clientcert_buf = s_cfg.cert;
+        cfg.clientcert_bytes = s_cfg.cert_len;
+        cfg.clientkey_buf = s_cfg.key;
+        cfg.clientkey_bytes = s_cfg.key_len;
+    }
+    if (s_cfg.ca && time(NULL) < TIME_KNOWN) {
+        ESP_LOGW(TAG, "TLS waits for the time from the network (certificates need the date)");
+        return false;       // backoff retries
+    }
     esp_tls_t *tls = esp_tls_init();
     if (!tls) {
         return false;
     }
     if (esp_tls_conn_new_sync(s_cfg.server, strlen(s_cfg.server), s_cfg.server_port, &cfg, tls) != 1) {
-        ESP_LOGW(TAG, "TLS to %s:%d failed", s_cfg.server, s_cfg.server_port);
+        esp_tls_error_handle_t e = NULL;
+        int code = 0, flags = 0;
+        esp_tls_get_error_handle(tls, &e);
+        esp_tls_get_and_clear_last_error(e, &code, &flags);
+        ESP_LOGW(TAG, "TLS to %s:%d failed (mbedTLS -0x%04X, certificate check flags 0x%X)", s_cfg.server,
+                 s_cfg.server_port, -code, flags);
         esp_tls_conn_destroy(tls);
         return false;
     }
@@ -1163,10 +1244,11 @@ static bool tls_connect(void)
     s_tls_fd = fd;
     s_tls_port = ntohs(me.sin_port);
     s_rx_len = 0;
+    s_tls_tx_at = now_ms();
     mbedtls_ssl_context *ssl = esp_tls_get_ssl_context(tls);
-    ESP_LOGI(TAG, "TLS up to %s:%d (%s, %s), local port %d%s", s_cfg.server, s_cfg.server_port,
-             mbedtls_ssl_get_version(ssl), mbedtls_ssl_get_ciphersuite(ssl), s_tls_port,
-             TLS_CERT_NOTE);
+    ESP_LOGI(TAG, "TLS up to %s:%d (%s, %s), local port %d, %s%s", s_cfg.server, s_cfg.server_port,
+             mbedtls_ssl_get_version(ssl), mbedtls_ssl_get_ciphersuite(ssl), s_tls_port, check,
+             cfg.clientcert_buf ? ", our certificate presented" : "");
     return true;
 }
 
@@ -1181,6 +1263,9 @@ static void tls_drop(const char *why)
     s_tls = NULL;
     s_tls_fd = -1;
     s_rx_len = 0;
+    // Every message about the call went down that connection, and a new one has a new address the server
+    // can't tie to the dialog: end the call here rather than leave a call that can't be hung up (review, PR #5).
+    end_call("the connection to the server was lost");
     if (s_net_up) {
         s_reg.active = false;
         set_state(SIP_REGISTERING);
@@ -1296,6 +1381,9 @@ static void handle_event(const sip_ev_t *ev)
     case EV_HANGUP:
         do_hangup();
         break;
+    case EV_TEST_DROP:
+        tls_drop("closed on purpose (bench DROP)");
+        break;
     case EV_DIAL:
         do_dial(ev->arg);
         break;
@@ -1306,10 +1394,21 @@ static void run_timers(void)
 {
     int64_t now = now_ms();
 
+    // Verifies: DS-PHN-003 (sip-ua) [FR-SEC-008] (TLS kept open through the home router's NAT)
+    // Asterisk (PJSIP) doesn't answer the ping with a CRLF, so it only keeps the mapping: a dead connection
+    // shows as a failed write, or as an unanswered REGISTER refresh (Timer F).
+    if (s_tls && now - s_tls_tx_at >= KEEPALIVE_MS) {
+        tls_send("\r\n\r\n", 4);
+    }
+
     if (ctx_tick(&s_reg, now)) {
         ESP_LOGW(TAG, "No answer from %s:%d", s_cfg.server, s_cfg.server_port);
-        set_state(SIP_REGISTERING);
-        backoff_retry();
+        if (s_tls) {
+            tls_drop("no answer to REGISTER");      // a half-dead connection: start over on a new one
+        } else {
+            set_state(SIP_REGISTERING);
+            backoff_retry();
+        }
     }
     if (ctx_tick(&s_bye, now)) {
         ESP_LOGW(TAG, "BYE got no answer");
@@ -1374,6 +1473,7 @@ static int next_wait_ms(void)
         s_cancel.active ? s_cancel.next_tx : INT64_MAX,
         s_ist.awaiting_ack ? s_ist.next_tx : INT64_MAX,
         s_net_up && s_register_at >= 0 ? s_register_at : INT64_MAX,
+        s_tls ? s_tls_tx_at + KEEPALIVE_MS : INT64_MAX,
     };
     for (int i = 0; i < (int)(sizeof(due) / sizeof(due[0])); i++) {
         if (due[i] < wake) {
@@ -1469,6 +1569,11 @@ void sip_answer(void)
 void sip_hangup(void)
 {
     post(EV_HANGUP, NULL);
+}
+
+void sip_test_drop(void)
+{
+    post(EV_TEST_DROP, NULL);
 }
 
 void sip_dial(const char *ext)

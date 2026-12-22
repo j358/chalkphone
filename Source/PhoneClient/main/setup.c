@@ -13,12 +13,14 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "mbedtls/base64.h"
+#include "identity.h"
 #include "keypad.h"
 #include "setup.h"
 
 #define NVS_NAMESPACE   "kidphone"      // pinned (ADR-010), shared with the redial number
 #define CONSOLE_UART    CONFIG_ESP_CONSOLE_UART_NUM
-#define SETUP_LINE_MAX        512
+#define SETUP_LINE_MAX  2048            // a base64 certificate is about 700 characters
 #define SESSION_IDLE_MS 120000
 
 static const char *TAG = "setup";
@@ -55,6 +57,14 @@ static const key_def_t KEYS[] = {
 };
 #define N_KEYS (sizeof(KEYS) / sizeof(KEYS[0]))
 
+/* The certificate and root are staged apart from the settings: DER, set by SET cert / SET ca. */
+typedef struct {
+    uint8_t der[IDENTITY_DER_MAX];
+    size_t len;
+    bool changed;       // else the stored one stands
+} staged_der_t;
+
+static staged_der_t s_cert, s_ca;
 static setup_bench_fn_t s_bench;
 static volatile bool s_open;            // a session is open: the log is paused
 static vprintf_like_t s_log_vprintf;
@@ -224,6 +234,47 @@ static const char *check_text(const key_def_t *k, const char *v)
     return NULL;
 }
 
+/* SET cert / SET ca: single-line base64 DER; no value clears it. The certificate must match this phone's key. */
+static void set_der(const char *key, const char *b64)
+{
+    bool cert = strcmp(key, "cert") == 0;
+    staged_der_t *d = cert ? &s_cert : &s_ca;
+    static uint8_t der[IDENTITY_DER_MAX];
+    size_t len = 0;
+    if (b64[0] && mbedtls_base64_decode(der, sizeof(der), &len, (const unsigned char *)b64, strlen(b64)) != 0) {
+        reply("ERR %s: bad base64, or longer than %d bytes", key, IDENTITY_DER_MAX);
+        return;
+    }
+    const char *why = !len ? NULL : cert ? identity_check_cert(der, len) : identity_check_ca(der, len);
+    if (why) {
+        reply("ERR %s: %s", key, why);
+        return;
+    }
+    memcpy(d->der, der, len);
+    d->len = len;
+    d->changed = true;
+    reply("OK");
+}
+
+static void show_der(const char *key, const staged_der_t *d, const uint8_t *stored, size_t stored_len)
+{
+    const uint8_t *der = d->changed ? d->der : stored;
+    size_t len = d->changed ? d->len : stored_len;
+    char day[16];
+    if (der && len) {
+        identity_not_after(der, len, day, sizeof(day));
+        reply("%s %s", key, day);       // set: when it stops being valid
+    } else {
+        reply("%s", key);
+    }
+}
+
+static void reset_staged(phone_settings_t *staged)
+{
+    memset(staged, 0, sizeof(*staged));
+    s_cert.changed = s_ca.changed = false;
+}
+
 static void cmd_set(phone_settings_t *staged, char *args)
 {
     char *val = strchr(args, ' ');
@@ -232,8 +283,8 @@ static void cmd_set(phone_settings_t *staged, char *args)
     } else {
         val = args + strlen(args);      // no value: clear the key
     }
-    if (strcmp(args, "cert") == 0) {
-        reply("ERR cert: not supported yet");
+    if (strcmp(args, "cert") == 0 || strcmp(args, "ca") == 0) {
+        set_der(args, val);
         return;
     }
     const key_def_t *k = NULL;
@@ -284,6 +335,9 @@ static void cmd_show(phone_settings_t *staged)
         }
         reply(enc[0] ? "%s %s" : "%s", k->key, enc);
     }
+    const identity_t *id = identity_load();
+    show_der("cert", &s_cert, id->cert, id->cert_len);
+    show_der("ca", &s_ca, id->ca, id->ca_len);
     reply("OK");
 }
 
@@ -304,6 +358,7 @@ static void handle(char *line, phone_settings_t *staged)
     }
 
     if (strcasecmp(line, "SETUP") == 0) {
+        reset_staged(staged);
         load_stored(staged);
         s_open = true;
         reply("OK chalkphone setup v1 %s", esp_app_get_description()->version);
@@ -317,6 +372,11 @@ static void handle(char *line, phone_settings_t *staged)
     } else if (strcasecmp(line, "COMMIT") == 0) {
         const char *missing = first_missing(staged);
         esp_err_t err = missing ? ESP_OK : store(staged, false);
+        if (!missing && err == ESP_OK && (s_cert.changed || s_ca.changed)) {
+            const identity_t *id = identity_load();
+            err = identity_store(s_cert.changed ? s_cert.der : id->cert, s_cert.changed ? s_cert.len : id->cert_len,
+                                 s_ca.changed ? s_ca.der : id->ca, s_ca.changed ? s_ca.len : id->ca_len);
+        }
         if (missing) {
             reply("ERR missing %s", missing);
         } else if (err != ESP_OK) {
@@ -326,11 +386,14 @@ static void handle(char *line, phone_settings_t *staged)
             restart_after_reply();
         }
     } else if (strcasecmp(line, "ABORT") == 0) {
-        memset(staged, 0, sizeof(*staged));
+        reset_staged(staged);
         reply("OK");
         s_open = false;
     } else if (strcasecmp(line, "CLEAR") == 0) {
         esp_err_t err = store(staged, true);
+        if (err == ESP_OK) {
+            err = identity_erase();     // a factory reset forgets the key too; setup makes a new one
+        }
         if (err != ESP_OK) {
             reply("ERR storage: %s", esp_err_to_name(err));
         } else {
@@ -338,7 +401,12 @@ static void handle(char *line, phone_settings_t *staged)
             restart_after_reply();
         }
     } else if (strcasecmp(line, "CSR") == 0) {
-        reply("ERR CSR: not supported yet");
+        static char b64[1024];
+        if (identity_csr(staged->sip_user, b64, sizeof(b64)) == ESP_OK) {
+            reply("CSR %s", b64);
+        } else {
+            reply("ERR CSR: could not make the key or the request");
+        }
     } else {
         reply("ERR unknown command %s", line);
     }
@@ -356,7 +424,7 @@ static void setup_task(void *arg)
         uint8_t c;
         if (uart_read_bytes(CONSOLE_UART, &c, 1, pdMS_TO_TICKS(1000)) <= 0) {
             if (s_open && esp_timer_get_time() / 1000 - last_ms > SESSION_IDLE_MS) {
-                memset(&staged, 0, sizeof(staged));
+                reset_staged(&staged);
                 s_open = false;
                 ESP_LOGW(TAG, "Setup session closed: no command for %d s", SESSION_IDLE_MS / 1000);
             }
@@ -396,5 +464,5 @@ void setup_start(void)
     ESP_ERROR_CHECK(uart_driver_install(CONSOLE_UART, 1024, 0, 0, NULL, 0));
     uart_vfs_dev_use_driver(CONSOLE_UART);
     s_log_vprintf = esp_log_set_vprintf(gated_vprintf);
-    xTaskCreate(setup_task, "setup", 4096, NULL, 3, NULL);
+    xTaskCreate(setup_task, "setup", 8192, NULL, 3, NULL);     // room for signing a request
 }

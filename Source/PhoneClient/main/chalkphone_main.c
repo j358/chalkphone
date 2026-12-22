@@ -42,6 +42,8 @@
 #include "keypad.h"
 #include "led.h"
 #include "setup.h"
+#include "identity.h"
+#include "esp_netif_sntp.h"
 #include "spike.h"
 #include "sip.h"
 #include "usb_audio.h"
@@ -143,9 +145,24 @@ static void load_redial(void)
     ESP_LOGI(TAG, "Redial: %s", s_redial[0] ? s_redial : "(nobody yet)");
 }
 
+/* The call's media, from SIP's terms to the audio task's. */
+static void call_audio(const sip_media_t *sm)
+{
+    audio_media_t m = { .port = sm->port, .pt = sm->pt, .srtp = sm->srtp };
+    strlcpy(m.ip, sm->ip, sizeof(m.ip));
+    memcpy(m.tx_key, sm->tx_key, sizeof(m.tx_key));
+    memcpy(m.rx_key, sm->rx_key, sizeof(m.rx_key));
+    audio_call(&m);
+    memset(&m, 0, sizeof(m));
+}
+
 static void on_wifi(bool up, const char *ip)
 {
     spike_network(up);
+    static bool ntp_started;
+    if (up && s_settings.sip_tls && !ntp_started) {
+        ntp_started = esp_netif_sntp_start() == ESP_OK;     // SIP waits for the time before it connects
+    }
     if (up) {
         sip_network_up(ip);
     } else {
@@ -192,9 +209,7 @@ static void on_call(const sip_call_info_t *c)
         if (c->media) {
             // Early media: the network plays its own tones.
             s_early_media = true;
-            audio_media_t m = { .port = c->media->port, .pt = c->media->pt };
-            strlcpy(m.ip, c->media->ip, sizeof(m.ip));
-            audio_call(&m);
+            call_audio(c->media);
         } else {
             audio_ringback();
         }
@@ -205,9 +220,7 @@ static void on_call(const sip_call_info_t *c)
             s_hung_up_here = false;
         }
         xTimerStart(s_dead_check, 0);
-        audio_media_t m = { .port = c->media->port, .pt = c->media->pt };
-        strlcpy(m.ip, c->media->ip, sizeof(m.ip));
-        audio_call(&m);
+        call_audio(c->media);
         break;
     }
     case CALL_IDLE:
@@ -394,9 +407,13 @@ static const char *bench(const char *cmd, const char *arg)
         } else {
             r = "ERR no call";
         }
+    } else if (strcasecmp(cmd, "DROP") == 0) {
+        sip_test_drop();                                    // DROP: the TLS connection fails (test builds)
+        r = "OK";
     } else if (strcasecmp(cmd, "TONE") == 0) {
         if (s_call == CALL_ACTIVE) {
-            audio_test_tone(arg[0] ? atoi(arg) : 5);       // TONE [bursts]
+            // TONE [bursts] [rx]: rx listens to what comes back in the call (an echo) instead of the mic
+            audio_test_tone(arg[0] ? atoi(arg) : 5, strstr(arg, "rx") != NULL);
             r = "OK";
         } else {
             r = "ERR not in a call";
@@ -529,6 +546,13 @@ void app_main(void)
     const int port = s_settings.sip_port ? s_settings.sip_port : tls ? 5061 : CONFIG_CHALKPHONE_SIP_PORT;
     ESP_LOGI(TAG, "Settings from %s: SIP account %s on %s:%d over %s, Wi-Fi TX power %d dBm, keypad layout %d",
              from, s_settings.sip_user, s_settings.sip_host, port, tls ? "TLS" : "UDP", tx_dbm, s_settings.keypad);
+    const identity_t *id = identity_load();
+    if (tls) {
+        // Certificates need the date: there's no clock that survives power-off, so ask the network for it.
+        esp_sntp_config_t ntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_CHALKPHONE_SNTP_SERVER);
+        ntp.start = false;      // started once Wi-Fi is up (on_wifi)
+        esp_netif_sntp_init(&ntp);
+    }
 
     const sip_config_t sip = {
         .server = s_settings.sip_host,
@@ -539,6 +563,10 @@ void app_main(void)
         .password = s_settings.sip_pass,
         .expires = CONFIG_CHALKPHONE_SIP_EXPIRES,
         .tls = tls,
+        .ca = id->ca, .ca_len = id->ca_len,
+        .cert = id->cert, .cert_len = id->cert_len,
+        .key = id->key, .key_len = id->key_len,
+        .srtp = tls && id->cert,        // a server that asks for our certificate requires SRTP too (DS-SEC-002)
         .on_state = on_sip,
         .on_call = on_call,
     };

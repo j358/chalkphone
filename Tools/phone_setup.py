@@ -5,14 +5,24 @@ The bench and terminal route to what the web app's setup page does over Web Seri
     python phone_setup.py COM21 --show
     python phone_setup.py COM21 --ssid MyWiFi --host 192.168.1.10 --user 1234 --keypad 1
     python phone_setup.py COM21 --clear
+    python phone_setup.py COM21 --host sip.example --user 1234 --sip-pass --tls 1 \
+        --cert-api http://server:8095 --login parent@example.org
 
 Only the given settings change; the rest keep their stored values. Passwords not given on the command
 line are asked for (--wifi-pass / --sip-pass with no value), so they stay out of the shell history.
+
+With --cert-api, the phone also gets its certificate for mutual TLS, as the setup page does: the phone makes its
+key and a request (CSR), the server signs it (POST /api/phones/<number>/certificate, signed in as --login, password
+from CHALKPHONE_API_PASS or asked), then SET cert with the certificate and SET ca with the ChalkPhone root.
 """
 import argparse
 import getpass
+import json
+import os
 import sys
 import time
+import urllib.request
+from http.cookiejar import CookieJar
 from urllib.parse import quote
 
 import serial
@@ -79,6 +89,22 @@ class Phone:
             out.append(ln)
 
 
+def sign(api: str, login: str, number: str, csr: str) -> dict:
+    """The server signs the phone's request: returns certificate, issuing_ca, root_ca (base64 DER), not_after."""
+    password = os.environ.get("CHALKPHONE_API_PASS") or getpass.getpass(f"password for {login}: ")
+    web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+
+    def post(path: str, body: dict) -> dict:
+        req = urllib.request.Request(api.rstrip("/") + path, json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        with web.open(req, timeout=15) as r:
+            text = r.read()
+        return json.loads(text) if text else {}
+
+    post("/api/session", {"email": login, "password": password})
+    return post(f"/api/phones/{quote(number)}/certificate", {"csr": csr})
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("serial_port", metavar="PORT", help="the phone's serial port, e.g. COM21 or /dev/ttyUSB0")
@@ -91,6 +117,8 @@ def main() -> int:
     ap.add_argument("--tls", type=int, choices=(0, 1), help="1: SIP over TLS (port 5061 unless --port); 0: UDP")
     ap.add_argument("--tx-dbm", dest="tx_dbm", type=int, help="Wi-Fi transmit power, 2-20")
     ap.add_argument("--keypad", type=int, help="keypad wiring layout (keypad.h)")
+    ap.add_argument("--cert-api", dest="cert_api", help="the web app's address: get the phone a certificate there")
+    ap.add_argument("--login", help="parent sign-in (email) for --cert-api")
     ap.add_argument("--show", action="store_true", help="print the settings (passwords as *) and stop")
     ap.add_argument("--clear", action="store_true", help="erase the settings (factory reset) and restart")
     args = ap.parse_args()
@@ -108,7 +136,7 @@ def main() -> int:
             print("Settings erased; the phone is restarting.")
             return 0
         changes = {k: v for k, v in values.items() if v is not None}
-        if args.show or not changes:
+        if args.show or not (changes or args.cert_api):
             print("\n".join(phone.ask("SHOW")))
             return 0
         for key, v in changes.items():
@@ -117,6 +145,31 @@ def main() -> int:
             r = phone.ask(f"SET {key} {quote(str(v), safe='')}")[-1]
             if r != "OK":
                 raise SystemExit(f"SET {key}: {r}")
+        if args.cert_api:
+            if not args.login:
+                raise SystemExit("--cert-api needs --login")
+            shown = dict((ln.split(" ", 1) + [""])[:2] for ln in phone.ask("SHOW")[:-1])
+            number = shown.get("sip_user", "")
+            if not number:
+                raise SystemExit("set --user first: the certificate is for the phone's number")
+            phone.send("CSR")
+            csr = None
+            end = time.monotonic() + 20      # making the key takes a moment
+            while csr is None and time.monotonic() < end:
+                ln = phone.line(1)
+                if ln and ln.startswith("CSR "):
+                    csr = ln[4:].strip()
+                elif ln and ln.startswith("ERR"):
+                    raise SystemExit(f"CSR: {ln}")
+            if csr is None:
+                raise SystemExit("No answer to CSR")
+            signed = sign(args.cert_api, args.login, number, csr)
+            print(f"Certificate signed for {number}, valid until "
+                  f"{time.strftime('%Y-%m-%d', time.gmtime(signed['not_after']))}")
+            for key, der in (("cert", signed["certificate"]), ("ca", signed["root_ca"])):
+                r = phone.ask(f"SET {key} {der}")[-1]
+                if r != "OK":
+                    raise SystemExit(f"SET {key}: {r}")
         r = phone.ask("COMMIT")[-1]
         if r != "OK":
             raise SystemExit(f"COMMIT: {r}")
