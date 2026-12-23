@@ -103,7 +103,7 @@ Errors: JSON `{ "error": "<code>", "message": "<text>" }`. So far: 400 `invalid_
 | Password checks | argon2 (about 19 MB each) runs 2 at a time; others wait up to 10 s, then 503 |
 | Log for fail2ban | One plain line per event, target `auth`: `auth failed ip=<addr> what=<sign_in\|setup_code>` and `auth throttled ip=<addr> what=…`. Never the email ([ADR-012](../../Decisions/ADR-012-minimal-account-data.md)). The line format is an interface: deployment's fail2ban filter matches it |
 | Headers on every response | `Content-Security-Policy` (only this origin; fonts and images may be `data:`; `frame-ancestors 'none'`), `Permissions-Policy` (`serial=(self)` for phone setup, every other device permission off), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`; `Strict-Transport-Security` when `PUBLIC_URL` is https |
-| Cookie | `HttpOnly; SameSite=Strict`, `Secure` when `PUBLIC_URL` is https ([§1](#1-shape)) |
+| Cookie | `HttpOnly; SameSite=Strict`, `Secure` when `PUBLIC_URL` is https ([§1](#1-shape)). So everyone signs in through the https name, on the home network too (the router's NAT loopback or a hosts entry); plain http to the service's own port can't keep a session |
 
 Share links and everything else need a signed‑in parent. Setup codes and share‑link tokens travel in URL paths, so Caddy keeps no access log.
 
