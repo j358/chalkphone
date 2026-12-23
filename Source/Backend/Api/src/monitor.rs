@@ -92,7 +92,10 @@ async fn look(pool: &PgPool) -> sqlx::Result<(HashSet<String>, HashSet<String>)>
 
 fn message(e: &Event, after: Duration) -> String {
     match e {
-        Event::Down(n) => format!("ChalkPhone: phone {n} hasn't been registered for {} minutes", after.as_secs().div_ceil(60)),
+        Event::Down(n) => {
+            let m = after.as_secs().div_ceil(60);
+            format!("ChalkPhone: phone {n} hasn't been registered for {m} minute{}", if m == 1 { "" } else { "s" })
+        }
         Event::Up(n) => format!("ChalkPhone: phone {n} is registered again"),
     }
 }
@@ -211,6 +214,10 @@ mod tests {
         assert_eq!(
             message(&Event::Down("1001".into()), Duration::from_secs(300)),
             "ChalkPhone: phone 1001 hasn't been registered for 5 minutes"
+        );
+        assert_eq!(
+            message(&Event::Down("1001".into()), Duration::from_secs(4)),
+            "ChalkPhone: phone 1001 hasn't been registered for 1 minute"
         );
     }
 }
