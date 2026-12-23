@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { csrCurve, formFrom, planSetup } from './phoneSetup'
+import { bars, canJoin, csrCurve, formFrom, pick, planSetup } from './phoneSetup'
 import type { Shown } from './serial'
 
 const server = { host: '192.0.2.7', port: 5060, tls: false }
@@ -96,5 +96,22 @@ describe('planSetup', () => {
 
   it('needs a Wi-Fi name', () => {
     expect(() => planSetup(blank, formFrom(blank), '2749', server)).toThrow(/name of the Wi‑Fi/)
+  })
+})
+
+describe('scanned networks', () => {
+  const f = { ...formFrom(blank), ssid: 'Home', wifiPass: 'typed' }
+  it('picking sets the name and whether it is open; a password typed for another network is dropped', () => {
+    expect(pick(f, { ssid: 'Cafe', rssi: -60, security: 'open' })).toMatchObject({ ssid: 'Cafe', openNetwork: true, wifiPass: '' })
+    expect(pick(f, { ssid: 'Other', rssi: -60, security: 'psk' })).toMatchObject({ ssid: 'Other', openNetwork: false, wifiPass: '' })
+    expect(pick(f, { ssid: 'Home', rssi: -60, security: 'psk' })).toMatchObject({ ssid: 'Home', openNetwork: false, wifiPass: 'typed' })
+  })
+  it('a picked network still needs its password before saving', () => {
+    expect(() => planSetup(blank, pick(f, { ssid: 'Other', rssi: -60, security: 'psk' }), '2749', server)).toThrow(/Wi‑Fi password/)
+  })
+  it('enterprise networks cannot be picked; bars follow signal strength', () => {
+    expect(canJoin({ ssid: 'W', rssi: -40, security: 'enterprise' })).toBe(false)
+    expect(canJoin({ ssid: 'W', rssi: -40, security: 'wep' })).toBe(true)
+    expect([-40, -55, -60, -67, -70, -75, -90].map(bars)).toEqual([4, 4, 3, 3, 2, 2, 1])
   })
 })
