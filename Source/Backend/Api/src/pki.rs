@@ -44,7 +44,7 @@ impl Ca {
         let key_pem = zeroize::Zeroizing::new(
             std::fs::read_to_string(issuing_key).with_context(|| format!("reading {}", issuing_key.display()))?,
         );
-        let key = KeyPair::from_pem(&key_pem).context("issuing CA key: expected a PEM PKCS#8 P-256 key")?;
+        let key = KeyPair::from_pem(&key_pem).context("issuing CA key: expected a PEM PKCS#8 P-256 or P-384 key")?;
         let (_, cert) = x509_parser::parse_x509_certificate(&issuing_der).context("parsing the issuing CA")?;
         if cert.public_key().raw != rcgen::PublicKeyData::subject_public_key_info(&key).as_slice() {
             bail!("the issuing CA key doesn't match its certificate");
@@ -66,10 +66,21 @@ impl Ca {
     // Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-008, FR-SEC-019] (the phone sends only a request; the server sets name, use and lifetime)
     pub fn sign_phone(&self, number: &str, csr_der: &[u8], now: OffsetDateTime) -> AppResult<Signed> {
         let bad = |why: &str| AppError::bad("bad_request", format!("certificate request: {why}"));
-        let csr = CertificateSigningRequestParams::from_der(&csr_der.to_vec().into())
+        // rcgen checks the request's own signature here.
+        CertificateSigningRequestParams::from_der(&csr_der.to_vec().into())
             .map_err(|e| bad(&format!("not a valid, signed request ({e})")))?;
-        if csr.public_key.algorithm() != &rcgen::PKCS_ECDSA_P256_SHA256 {
-            return Err(bad("the key must be ECDSA P-256"));
+        // The key and its curve come from the request's own key info: rcgen names the curve after the hash the
+        // request was signed with, so a P-384 key in a request signed with SHA-256 (OpenSSL's and mbedTLS's
+        // default) would be written out as P-256 and the certificate wouldn't decode.
+        use x509_parser::prelude::FromDer;
+        let (_, parsed) = x509_parser::certification_request::X509CertificationRequest::from_der(csr_der)
+            .map_err(|e| bad(&format!("not a valid, signed request ({e})")))?;
+        let key = rcgen::SubjectPublicKeyInfo::from_der(parsed.certification_request_info.subject_pki.raw)
+            .map_err(|_| bad("the key must be ECDSA P-256 or P-384"))?;
+        // P-256 by default; P-384 also accepted (tls-and-srtp §3). The signature follows the issuing CA's key.
+        let alg = rcgen::PublicKeyData::algorithm(&key);
+        if alg != &rcgen::PKCS_ECDSA_P256_SHA256 && alg != &rcgen::PKCS_ECDSA_P384_SHA384 {
+            return Err(bad("the key must be ECDSA P-256 or P-384"));
         }
         if now >= self.issuer_not_after - Duration::days(1) {
             return Err(anyhow::anyhow!("the issuing CA expires {}; replace it (pki.sh issuing)", self.issuer_not_after).into());
@@ -91,8 +102,7 @@ impl Ca {
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         params.use_authority_key_identifier_extension = true;
         let not_after = params.not_after;
-        let req = CertificateSigningRequestParams { params, public_key: csr.public_key };
-        let cert = req.signed_by(&self.issuer).map_err(|e| anyhow::anyhow!("signing: {e}"))?;
+        let cert = params.signed_by(&key, &self.issuer).map_err(|e| anyhow::anyhow!("signing: {e}"))?;
         Ok(Signed { der: cert.der().to_vec(), not_after })
     }
 }
@@ -100,21 +110,26 @@ impl Ca {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rcgen::{BasicConstraints, PKCS_ECDSA_P256_SHA256, PKCS_ED25519};
+    use rcgen::{BasicConstraints, PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519};
     use x509_parser::prelude::*;
 
     /// A root and an issuing CA as pki.sh makes them, written to a temp dir.
     fn ca(issuing_days: i64) -> (Ca, std::path::PathBuf) {
+        ca_on(issuing_days, &PKCS_ECDSA_P256_SHA256)
+    }
+
+    /// The same, with both CA keys on the given curve.
+    fn ca_on(issuing_days: i64, alg: &'static rcgen::SignatureAlgorithm) -> (Ca, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("chalkphone-pki-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let root_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+        let root_key = KeyPair::generate_for(alg).unwrap();
         let mut rp = CertificateParams::new(Vec::<String>::new()).unwrap();
         rp.distinguished_name.push(DnType::CommonName, "ChalkPhone Root CA");
         rp.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         rp.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
         let root = rp.self_signed(&root_key).unwrap();
         let root_issuer = Issuer::new(rp, root_key);
-        let ik = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+        let ik = KeyPair::generate_for(alg).unwrap();
         let mut ip = CertificateParams::new(Vec::<String>::new()).unwrap();
         ip.distinguished_name.push(DnType::CommonName, "ChalkPhone Issuing CA");
         ip.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
@@ -174,6 +189,46 @@ mod tests {
         let (ca, dir) = ca(100);
         let s = ca.sign_phone("2749", &request(&PKCS_ECDSA_P256_SHA256, "x", false), OffsetDateTime::now_utc()).unwrap();
         assert_eq!(s.not_after, ca.not_after());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (a P-384 CA signs P-256 and P-384 phone keys with SHA-384; a P-256 CA signs P-384 keys too)
+    #[test]
+    fn signs_p256_and_p384_keys_under_either_ca() {
+        use x509_parser::oid_registry::{OID_SIG_ECDSA_WITH_SHA256, OID_SIG_ECDSA_WITH_SHA384};
+        let now = OffsetDateTime::now_utc();
+        for (ca_alg, sig) in [(&PKCS_ECDSA_P384_SHA384, OID_SIG_ECDSA_WITH_SHA384), (&PKCS_ECDSA_P256_SHA256, OID_SIG_ECDSA_WITH_SHA256)] {
+            let (ca, dir) = ca_on(5 * 365, ca_alg);
+            let (_, issuing) = parse_x509_certificate(&ca.issuing_der).unwrap();
+            for leaf in [&PKCS_ECDSA_P256_SHA256, &PKCS_ECDSA_P384_SHA384] {
+                let csr = request(leaf, "x", false);
+                let s = ca.sign_phone("2749", &csr, now).unwrap();
+                let (_, c) = parse_x509_certificate(&s.der).unwrap();
+                assert_eq!(c.signature_algorithm.algorithm, sig);
+                // The certificate carries the request's key exactly, curve included.
+                let (_, r) = x509_parser::certification_request::X509CertificationRequest::from_der(&csr).unwrap();
+                assert_eq!(c.public_key().raw, r.certification_request_info.subject_pki.raw);
+                assert!(c.verify_signature(Some(issuing.public_key())).is_ok());
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// A P-384 key in a request signed with SHA-256, as `openssl req` (and mbedTLS) make by default.
+    const OPENSSL_P384_SHA256_CSR: &str = "MIIBCDCBjgIBADAPMQ0wCwYDVQQDDARldmlsMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE8TRgxNEq1N1Tp2Pw00LFc22t5V1iGyzKDAfagrlsx7HghpP9uWyqnMgbKQbeIdla/NoB/WYEJKuhwOOKn8oyNiFVI2bih8drf6+zmjO8wft2SmuH5ewPGIGzpHwTujzfoAAwCgYIKoZIzj0EAwIDaQAwZgIxAIrvG5ubiK9fuTrXOXvm4Q5xVIqmHhPQNUgjZxFsaQe/fh5o2f9/OWZcrzZexwyZkgIxAJ1VP7UVyruTQbF8oolS28YqG5ziWF3Mu2iP628ST+nRROaFgidMLDWvkr1CxW6AOQ==";
+
+    // Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (a P-384 key keeps its curve whatever hash signed the request)
+    #[test]
+    fn a_p384_key_signed_with_sha256_stays_p384() {
+        use x509_parser::oid_registry::{OID_KEY_TYPE_EC_PUBLIC_KEY, OID_NIST_EC_P384};
+        let csr = data_encoding::BASE64.decode(OPENSSL_P384_SHA256_CSR.as_bytes()).unwrap();
+        let (ca, dir) = ca(5 * 365);
+        let s = ca.sign_phone("2749", &csr, OffsetDateTime::now_utc()).unwrap();
+        let (_, c) = parse_x509_certificate(&s.der).unwrap();
+        let spki = c.public_key();
+        assert_eq!(spki.algorithm.algorithm, OID_KEY_TYPE_EC_PUBLIC_KEY);
+        assert_eq!(spki.algorithm.parameters.as_ref().unwrap().as_oid().unwrap(), OID_NIST_EC_P384);
+        assert!(spki.parsed().is_ok(), "the key decodes");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
