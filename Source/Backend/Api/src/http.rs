@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::accounts::{self, Kind};
 use crate::guard::{ClientIp, Guard};
-use crate::{auth, crypto, links, names};
+use crate::{auth, crypto, links, names, wg};
 use crate::config::SipArgs;
 use crate::error::{ApiJson, AppError, AppResult};
 use crate::session::{self, SessionStore};
@@ -36,6 +36,8 @@ pub struct AppState {
     pub secure_cookie: bool,
     /// Limits on sign-in and first-login codes (guard.rs).
     pub guard: Arc<Guard>,
+    /// PUBLIC_URL, for links the server hands out (Linphone's settings link).
+    pub public_url: Arc<str>,
 }
 
 impl FromRef<AppState> for PgPool {
@@ -70,6 +72,9 @@ pub fn router(state: AppState, static_dir: Option<&std::path::Path>) -> Router {
         .route("/api/sip-server", get(sip_server))
         .route("/api/names", get(list_names))
         .route("/api/names/{number}", put(set_name).delete(clear_name))
+        .route("/api/contacts/{number}/tunnel", get(tunnel_status).post(make_tunnel))
+        .route("/api/contacts/{number}/provisioning", post(make_settings_link))
+        .route("/p/{token}", get(fetch_settings))
         .route("/api/{*rest}", any(|| async { AppError::NotFound }));
     let hsts = state.secure_cookie;
     let api = api.with_state(state);
@@ -463,9 +468,53 @@ async fn sign_certificate(
     })))
 }
 
+fn no_store(mut res: Response) -> Response {
+    res.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+/// Makes a contact's WireGuard key pair and returns its config once (wireguard.md §3).
+async fn make_tunnel(State(st): State<AppState>, p: Parent, Path(number): Path<String>) -> AppResult<Response> {
+    Ok(no_store(Json(wg::make_tunnel(&st.pool, p.household_id, &number, &st.sip).await?).into_response()))
+}
+
+async fn tunnel_status(State(st): State<AppState>, p: Parent, Path(number): Path<String>) -> AppResult<Json<wg::TunnelStatus>> {
+    Ok(Json(wg::tunnel_status(&st.pool, p.household_id, &number).await?))
+}
+
+async fn make_settings_link(State(st): State<AppState>, p: Parent, Path(number): Path<String>) -> AppResult<Response> {
+    let link = wg::make_settings_link(&st.pool, p.household_id, &number, &st.sip, &st.public_url).await?;
+    Ok(no_store((StatusCode::CREATED, Json(link)).into_response()))
+}
+
+/// Linphone fetches its settings with the one-time link (wireguard.md §5). No session: the token is the secret,
+/// so a wrong one counts like a wrong setup code. Used or expired: 410.
+// Verifies: DS-SEC-004 (wireguard) [FR-SEC-012] (settings link: one fetch, no-store, wrong tokens limited per address)
+async fn fetch_settings(State(st): State<AppState>, ClientIp(ip): ClientIp, Path(token): Path<String>) -> AppResult<Response> {
+    st.guard.check(ip, None, "settings_link", std::time::Instant::now())?;
+    match wg::fetch_settings(&st.pool, &token, &st.sip).await? {
+        Some(xml) => {
+            let mut res = no_store(xml.to_string().into_response());
+            res.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/xml; charset=utf-8"));
+            Ok(res)
+        }
+        None => {
+            st.guard.failed(ip, None, "settings_link", std::time::Instant::now());
+            Ok((StatusCode::GONE, "This settings link has been used or has expired. Make a new one on the contact's page.\n")
+                .into_response())
+        }
+    }
+}
+
 /// Where and how phones reach Asterisk, for the phone setup page (device-setup.md §1, tls-and-srtp §1).
 async fn sip_server(State(st): State<AppState>, _p: Parent) -> Json<serde_json::Value> {
-    Json(json!({ "host": st.sip.sip_host, "port": st.sip.phone_port(), "tls": st.sip.phone_tls() }))
+    // `tunnel`: contacts' apps reach this server through WireGuard (wireguard.md §7).
+    Json(json!({
+        "host": st.sip.sip_host,
+        "port": st.sip.phone_port(),
+        "tls": st.sip.phone_tls(),
+        "tunnel": st.sip.tunnel().is_some(),
+    }))
 }
 
 async fn list_names(State(st): State<AppState>, p: Parent) -> AppResult<Response> {
@@ -518,6 +567,7 @@ mod tests {
             sessions: Arc::new(SessionStore::default()),
             secure_cookie: secure,
             guard: Arc::new(Guard::default()),
+            public_url: "https://phones.example".into(),
         }
     }
 

@@ -104,6 +104,7 @@ pub async fn list(pool: &PgPool, household: Uuid, kind: Kind) -> AppResult<Vec<A
 async fn write_realtime(
     tx: &mut Transaction<'_, Postgres>,
     number: &str,
+    kind: Kind,
     sip: &SipArgs,
     password: &str,
 ) -> sqlx::Result<()> {
@@ -124,40 +125,55 @@ async fn write_realtime(
     .execute(&mut **tx)
     .await?;
     // Caller ID carries the number only, never a name (FR-MGT-019). Transport and media encryption follow the
-    // server's mode (tls-and-srtp §1); the encryption literal comes from SipArgs, never from input. A call
+    // server's mode (tls-and-srtp §1), and in internet mode with a tunnel so do the source lists: contacts only
+    // from the tunnel, phones never from it (wireguard.md §4). The encryption literal comes from SipArgs, never
+    // from input. A call
     // whose audio stops for 30 s is hung up (asterisk.md §2): a phone that lost power or its connection can't
     // send BYE, and the other party would otherwise be left on an open line.
     // Verifies: DS-CAL-001 (dialplan) [FR-CAL-024] (the server hangs up the other leg too)
     sqlx::query(&format!(
         "INSERT INTO public.ps_endpoints (id, transport, aors, auth, context, disallow, allow, callerid,
                                           direct_media, rtp_symmetric, force_rport, rewrite_contact,
-                                          media_encryption, media_encryption_optimistic, rtp_timeout)
+                                          media_encryption, media_encryption_optimistic, rtp_timeout, deny, permit)
          VALUES ($1, $2, $1, $1, 'kidphone', 'all', 'g722,ulaw,alaw', '<' || $1 || '>', 'no', 'yes', 'yes', 'yes',
-                 '{}', 'no', 30)",
+                 '{}', 'no', 30, $3, $4)",
         sip.media_encryption()
     ))
     .bind(number)
-    .bind(sip.endpoint_transport())
+    .bind(sip.endpoint_transport(kind))
+    .bind(sip.endpoint_acl(kind).0)
+    .bind(sip.endpoint_acl(kind).1)
     .execute(&mut **tx)
     .await?;
     Ok(())
 }
 
-/// Brings every account's endpoint into line with the server's mode, so a mode change needs only a restart
-/// (tls-and-srtp §1). Returns how many endpoints changed.
+/// Brings every account's endpoint into line with the server's mode and tunnel, so a change needs only a
+/// restart (tls-and-srtp §1, wireguard.md §4). Returns how many endpoints changed.
 // Verifies: DS-SEC-002 (tls-front-door) [FR-SEC-008, FR-SEC-010] (internet mode: every endpoint on TLS, SRTP required, never optimistic)
+// Verifies: DS-SEC-004 (wireguard) [FR-SEC-022] (contacts only from the tunnel, phones never from it, set again at each start)
 pub async fn sync_endpoints(pool: &PgPool, sip: &SipArgs) -> sqlx::Result<u64> {
     let enc = sip.media_encryption();
-    let n = sqlx::query(&format!(
-        "UPDATE public.ps_endpoints SET transport = $1, media_encryption = '{enc}', media_encryption_optimistic = 'no'
-          WHERE id IN (SELECT number FROM app.accounts)
-            AND (transport IS DISTINCT FROM $1 OR media_encryption IS DISTINCT FROM '{enc}'
-                 OR media_encryption_optimistic IS DISTINCT FROM 'no')"
-    ))
-    .bind(sip.endpoint_transport())
-    .execute(pool)
-    .await?;
-    Ok(n.rows_affected())
+    let mut changed = 0;
+    for kind in [Kind::Phone, Kind::Contact] {
+        let (deny, permit) = sip.endpoint_acl(kind);
+        let n = sqlx::query(&format!(
+            "UPDATE public.ps_endpoints SET transport = $1, media_encryption = '{enc}', media_encryption_optimistic = 'no',
+                    deny = $3, permit = $4
+              WHERE id IN (SELECT number FROM app.accounts WHERE kind = $2)
+                AND (transport IS DISTINCT FROM $1 OR media_encryption IS DISTINCT FROM '{enc}'
+                     OR media_encryption_optimistic IS DISTINCT FROM 'no'
+                     OR deny IS DISTINCT FROM $3 OR permit IS DISTINCT FROM $4)"
+        ))
+        .bind(sip.endpoint_transport(kind))
+        .bind(kind.as_str())
+        .bind(deny)
+        .bind(permit)
+        .execute(pool)
+        .await?;
+        changed += n.rows_affected();
+    }
+    Ok(changed)
 }
 
 /// Adds a phone or contact with a fresh number. The account has no usable password until credentials are
@@ -172,7 +188,7 @@ pub async fn add(pool: &PgPool, household: Uuid, kind: Kind, sip: &SipArgs) -> A
         .bind(kind.as_str())
         .execute(&mut *tx)
         .await?;
-    write_realtime(&mut tx, &number, sip, &crypto::sip_password()).await?;
+    write_realtime(&mut tx, &number, kind, sip, &crypto::sip_password()).await?;
     tx.commit().await?;
     Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None, cert_not_after: None })
 }
@@ -181,17 +197,27 @@ pub async fn add(pool: &PgPool, household: Uuid, kind: Kind, sip: &SipArgs) -> A
 // Verifies: DS-MGT-001 (management-api) [FR-SEC-001] (fresh random password; only its md5 digest is stored)
 pub async fn issue_credentials(pool: &PgPool, household: Uuid, number: &str, sip: &SipArgs) -> AppResult<Credentials> {
     owned_kind(pool, household, number).await?;
+    let password = set_password(&mut *pool.acquire().await?, number, sip).await?;
+    Ok(Credentials { username: number.into(), password: password.to_string(), realm: sip.sip_realm.clone() })
+}
+
+/// A fresh SIP password for an account; only its digest is stored. The caller checks who may ask.
+pub(crate) async fn set_password(
+    conn: &mut sqlx::PgConnection,
+    number: &str,
+    sip: &SipArgs,
+) -> AppResult<zeroize::Zeroizing<String>> {
     let password = crypto::sip_password();
     let n = sqlx::query("UPDATE public.ps_auths SET auth_type = 'md5', realm = $2, md5_cred = $3, password = NULL WHERE id = $1")
         .bind(number)
         .bind(&sip.sip_realm)
         .bind(crypto::md5_cred(number, &sip.sip_realm, &password))
-        .execute(pool)
+        .execute(conn)
         .await?;
     if n.rows_affected() != 1 {
         return Err(anyhow::anyhow!("account {number} has no ps_auths row").into());
     }
-    Ok(Credentials { username: number.into(), password: password.to_string(), realm: sip.sip_realm.clone() })
+    Ok(password)
 }
 
 /// Turns one of the household's accounts off or on (tls-and-srtp §5). Off: the dialplan views refuse its calls
