@@ -66,8 +66,32 @@ export const Link = z.object({
 export type Link = z.infer<typeof Link>
 
 /** Where phones reach Asterisk; `host` is null when the server doesn't know (no SIP_HOST or PUBLIC_URL). */
-export const SipServer = z.object({ host: z.string().nullable(), port: z.number(), tls: z.boolean() })
+export const SipServer = z.object({
+  host: z.string().nullable(),
+  port: z.number(),
+  tls: z.boolean(),
+  /** Contacts' apps reach this server through its WireGuard tunnel (wireguard.md §7). */
+  tunnel: z.boolean().default(false),
+})
 export type SipServer = z.infer<typeof SipServer>
+
+/** A contact's tunnel, just made: the config holds its private key and is shown once (wireguard.md §3). */
+export const Tunnel = z.object({ config: z.string(), address: z.string() })
+export type Tunnel = z.infer<typeof Tunnel>
+
+/** The setup page's ticks: the tunnel's handshake, Linphone's fetch of its settings, its registration. */
+export const TunnelStatus = z.object({
+  address: z.string().nullable(),
+  created_at: z.string().nullable(),
+  last_handshake: z.string().nullable(),
+  settings_fetched_at: z.string().nullable(),
+  registered: z.boolean(),
+})
+export type TunnelStatus = z.infer<typeof TunnelStatus>
+
+/** Linphone's one-time settings link (wireguard.md §5). */
+export const SettingsLink = z.object({ url: z.string(), expires_at: z.string() })
+export type SettingsLink = z.infer<typeof SettingsLink>
 
 const SignedIn = z.object({ names_locked: z.boolean() })
 const SetupKind = z.object({ kind: z.enum(['first_login', 'reset']) })
@@ -153,6 +177,9 @@ export const api = {
   removeLink: (id: number) => call('DELETE', `/api/links/${id}`, null),
 
   sipServer: () => call('GET', '/api/sip-server', SipServer),
+  makeTunnel: (number: string) => call('POST', `/api/contacts/${enc(number)}/tunnel`, Tunnel),
+  tunnelStatus: (number: string) => call('GET', `/api/contacts/${enc(number)}/tunnel`, TunnelStatus),
+  makeSettingsLink: (number: string) => call('POST', `/api/contacts/${enc(number)}/provisioning`, SettingsLink),
 
   names: () => call('GET', '/api/names', Names),
   setName: (number: string, name: string) => call('PUT', `/api/names/${enc(number)}`, null, { name }),

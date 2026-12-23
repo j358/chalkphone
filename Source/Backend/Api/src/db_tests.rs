@@ -650,6 +650,9 @@ async fn linphone_settings_link_works_once() {
     accounts::set_enabled(&pool, h, &c.number, false).await.unwrap();
     assert!(crate::wg::fetch_settings(&pool, &tok(&d.url), &net).await.unwrap().is_none());
 
+    let st = crate::wg::tunnel_status(&pool, h, &c.number).await.unwrap();
+    assert!(st.settings_fetched_at.is_some() && st.address.is_none() && !st.registered);
+
     // Internet mode without a tunnel: no link to make.
     let bare = SipArgs::test(crate::config::SipMode::Internet, false);
     assert!(matches!(

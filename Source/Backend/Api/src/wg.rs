@@ -30,6 +30,10 @@ pub struct TunnelStatus {
     pub address: Option<String>,
     pub created_at: Option<DateTime<Utc>>,
     pub last_handshake: Option<DateTime<Utc>>,
+    /// When Linphone last fetched its settings link.
+    pub settings_fetched_at: Option<DateTime<Utc>>,
+    /// The contact's app is registered now.
+    pub registered: bool,
 }
 
 #[derive(Serialize)]
@@ -132,12 +136,17 @@ pub fn free_address(subnet: &Subnet, taken: impl Iterator<Item = Ipv4Addr>) -> O
 
 pub async fn tunnel_status(pool: &PgPool, household: Uuid, number: &str) -> AppResult<TunnelStatus> {
     owned_contact(pool, household, number).await?;
-    let row: Option<TunnelStatus> =
-        sqlx::query_as("SELECT host(address) AS address, created_at, last_handshake FROM app.wg_peers WHERE number = $1")
-            .bind(number)
-            .fetch_optional(pool)
-            .await?;
-    Ok(row.unwrap_or(TunnelStatus { address: None, created_at: None, last_handshake: None }))
+    // The setup page's ticks (wireguard.md §7): the tunnel's handshake, Linphone's fetch, its registration.
+    Ok(sqlx::query_as(
+        "SELECT host(p.address) AS address, p.created_at, p.last_handshake,
+                (SELECT max(used_at) FROM app.provisioning_tokens t WHERE t.number = $1) AS settings_fetched_at,
+                EXISTS (SELECT 1 FROM public.ps_contacts c
+                         WHERE c.endpoint = $1 AND c.expiration_time > extract(epoch FROM now())::bigint) AS registered
+           FROM (SELECT 1) one LEFT JOIN app.wg_peers p ON p.number = $1",
+    )
+    .bind(number)
+    .fetch_one(pool)
+    .await?)
 }
 
 /// Makes Linphone's one-time settings link for a contact; any earlier unused link stops working.
@@ -155,7 +164,7 @@ pub async fn make_settings_link(
     }
     let token = crypto::new_token();
     let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM app.provisioning_tokens WHERE number = $1").bind(number).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM app.provisioning_tokens WHERE number = $1 AND used_at IS NULL").bind(number).execute(&mut *tx).await?;
     let expires_at: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO app.provisioning_tokens (token_hash, number, expires_at)
          VALUES ($1, $2, now() + make_interval(mins => $3)) RETURNING expires_at",
