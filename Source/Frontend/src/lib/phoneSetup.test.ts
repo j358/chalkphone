@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formFrom, planSetup } from './phoneSetup'
+import { csrCurve, formFrom, planSetup } from './phoneSetup'
 import type { Shown } from './serial'
 
 const server = { host: '192.0.2.7', port: 5060, tls: false }
@@ -85,6 +85,13 @@ describe('planSetup', () => {
     expect(plan({ ...tls, cert_not_after: null, ca_set: true })).toBe(true)
     expect(plan({ ...tls, cert_not_after: day(30), ca_set: true })).toBe(true)
     expect(plan({ ...tls, cert_not_after: day(400), ca_set: false })).toBe(true)
+  })
+
+  // Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (P-384 by default when the phone's firmware knows curves)
+  it('asks for a P-384 key when the firmware reports its key type, and plain CSR otherwise', () => {
+    expect(csrCurve({ ...done, key: '' })).toBe('p384')
+    expect(csrCurve({ ...done, key: 'p256' })).toBe('p384')
+    expect(csrCurve(done)).toBeUndefined()
   })
 
   it('needs a Wi-Fi name', () => {

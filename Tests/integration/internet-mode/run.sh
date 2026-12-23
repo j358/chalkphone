@@ -4,7 +4,8 @@
 #   Tests/integration/internet-mode/run.sh [image-tag]     default: $IMAGE_TAG, else this checkout's commit (its
 #                                                          images must exist)
 #   KEEP=1 ...                                             leave the stack and work directory up afterwards
-#   PKI_CURVE=P-384 ...                                    every key P-384: CAs, server and the phones' own keys
+#   PKI_CURVE=P-256 ...                                    every key P-256 (default P-384): CAs, server and the
+#                                                          phones' own keys
 #
 # Makes a throwaway PKI, starts the stack as compose project chalkphone-e2e in its own network namespace (nothing
 # published on the host), seeds a household with the admin command, then runs e2e.py. Removes it all afterwards.
@@ -13,7 +14,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 tag="${1:-${IMAGE_TAG:-$(git -C "$repo" rev-parse --short=7 HEAD 2>/dev/null || true)}}"
 [ -n "$tag" ] || { echo "run.sh: give the image tag (no git here to take it from the checkout)" >&2; exit 2; }
-curve="${PKI_CURVE:-P-256}"
+curve="${PKI_CURVE:-P-384}"
 work="$(mktemp -d)"
 export E2E_DIR="$work" E2E_HERE="$here"
 dc() {

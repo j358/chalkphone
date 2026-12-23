@@ -15,7 +15,7 @@ Checks a server in `SIP_MODE=internet` against the verification plan in [tls-and
 Tests/integration/internet-mode/run.sh            # images for this checkout's commit
 Tests/integration/internet-mode/run.sh ed7bfcd    # or a given tag
 KEEP=1 Tests/integration/internet-mode/run.sh     # leave the stack up to look around
-PKI_CURVE=P-384 Tests/integration/internet-mode/run.sh   # every key P-384, the phones' own included
+PKI_CURVE=P-256 Tests/integration/internet-mode/run.sh   # every key P-256 (default P-384), the phones' own included
 ```
 
 Without git on the host, give the tag or set `IMAGE_TAG`.

@@ -23,6 +23,12 @@ export interface Plan {
 /** A certificate is renewed from 60 days before it expires (tls-and-srtp.md §3). */
 export const RENEW_DAYS = 60
 
+/**
+ * The key curve to ask the phone for: P-384 (tls-and-srtp §3) when its firmware reports its key type, so knows
+ * curves; firmware that doesn't gets a plain CSR and makes P-256.
+ */
+export const csrCurve = (shown: Shown): 'p384' | undefined => (shown.key === undefined ? undefined : 'p384')
+
 /** Days until the phone's certificate expires; null when it has none. */
 export function certDaysLeft(notAfter: string | null, now = Date.now()): number | null {
   return notAfter === null ? null : Math.floor((Date.parse(notAfter) - now) / 86_400_000)

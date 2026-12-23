@@ -1,8 +1,8 @@
 #!/bin/sh
 # ChalkPhone PKI (DS-SEC-002 §2): the root CA, the issuing CA, Asterisk's server certificate and bench device
-# certificates. Keys are ECDSA P-256, which the phone's mbedTLS handles cheaply, or P-384 with PKI_CURVE=P-384
-# (each key made in that run; a mixed chain is fine). A signature's hash follows the signer's curve: SHA-256 for
-# P-256, SHA-384 for P-384.
+# certificates. Keys are ECDSA P-384, or P-256 with PKI_CURVE=P-256 (each key made in that run; a mixed chain
+# is fine, and chains made before P-384 became the default keep working). A signature's hash follows the
+# signer's curve: SHA-384 for P-384, SHA-256 for P-256.
 #
 #   pki.sh root     <root-dir>                       root CA, 10 years. Key encrypted with a passphrase; keep the
 #                                                    directory OFF the server (FR-SEC-013)
@@ -28,7 +28,7 @@ die() { echo "pki.sh: $*" >&2; exit 1; }
 need_new() { [ ! -e "$1" ] || die "$1 exists; refusing to overwrite it"; }
 umask 077
 
-CURVE="${PKI_CURVE:-P-256}"
+CURVE="${PKI_CURVE:-P-384}"
 case "$CURVE" in P-256|P-384) ;; *) die "PKI_CURVE must be P-256 or P-384" ;; esac
 newkey() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:"$CURVE" -pkeyopt ec_param_enc:named_curve "$@"; }
 # The hash a certificate's key signs with: SHA-384 for a P-384 key, SHA-256 otherwise.
