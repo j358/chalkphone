@@ -508,6 +508,7 @@ void app_main(void)
     led_init(CONFIG_CHALKPHONE_LED_GPIO);
     led_set(LED_NO_WIFI);
     s_ui = xSemaphoreCreateMutex();
+    setup_call_check(in_call);
 #if CONFIG_CHALKPHONE_BENCH_COMMANDS
     setup_bench(bench);
 #endif
