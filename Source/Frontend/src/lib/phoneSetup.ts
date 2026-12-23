@@ -1,4 +1,4 @@
-import type { Key, Shown } from './serial'
+import type { Key, Network, Shown } from './serial'
 
 export interface SetupForm {
   ssid: string
@@ -98,4 +98,19 @@ export function planSetup(
     server.tls &&
     (newPassword || left === null || left < RENEW_DAYS || onPhone === null || onPhone < RENEW_DAYS || shown.ca_set === false)
   return { sets, newPassword, newCertificate }
+}
+
+/** Signal bars, 1 to 4, from a scanned network's dBm. */
+export const bars = (rssi: number) => (rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1)
+
+/** The phone can't join WPA‑Enterprise networks (they need a username and certificate), so they can't be picked. */
+export const canJoin = (n: Network) => n.security !== 'enterprise'
+
+/**
+ * Picking a scanned network: its name, and "Open network" from how it is secured. A password typed for another
+ * network is dropped.
+ */
+export function pick(f: SetupForm, n: Network): SetupForm {
+  const open = n.security === 'open'
+  return { ...f, ssid: n.ssid, openNetwork: open, wifiPass: open || n.ssid !== f.ssid ? '' : f.wifiPass }
 }
