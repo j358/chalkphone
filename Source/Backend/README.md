@@ -7,7 +7,8 @@ The server side: Asterisk plus the Rust management API, as one compose project. 
 | [Asterisk/](Asterisk/) | Dockerfile (Asterisk 22.11.0 from source, plus the `dbmigrate` target), `conf/`, entrypoint, ODBC config |
 | [Api/](Api/) | Rust management service and the parent web app's server |
 | [scripts/](scripts/) | `account.sh` (SIP accounts) and `provision.sh` (Linphone QR provisioning), test helpers that predate the API; `pki.sh`, the ChalkPhone CA and certificates for SIP over TLS |
-| `docker-compose.yml` | `postgres`, `dbmigrate`, `asterisk`, `web`; `docker-compose.build.yml` for local builds |
+| [WireGuard/](WireGuard/) | The `wireguard` service: contacts' tunnel interface and its key, peers applied from the database ([wireguard.md](../../Specifications/Design/backend/wireguard.md)) |
+| `docker-compose.yml` | `postgres`, `dbmigrate`, `asterisk`, `web`, `wireguard` (internet mode, profile `wireguard`); `docker-compose.build.yml` for local builds |
 
 Design: [asterisk.md](../../Specifications/Design/backend/asterisk.md). Deployment: [deployment.md](../../Specifications/Architecture/deployment.md).
 

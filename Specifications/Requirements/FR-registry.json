@@ -1442,7 +1442,7 @@
       "DS-SEC-004"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   },
   "FR-SEC-023": {
     "title": "Each contact app's tunnel key is made by the server, handed over once, never stored; closed within 5 s on removal",
@@ -1455,6 +1455,6 @@
       "DS-SEC-004"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   }
 }
