@@ -42,7 +42,9 @@ fi
 PUB="$(wg pubkey < "$KEY")"
 
 if ! ip link show "$IFACE" >/dev/null 2>&1; then
-    ip link add "$IFACE" type wireguard || die "can't make $IFACE (is the wireguard kernel module available?)"
+    # This container has NET_ADMIN but not SYS_MODULE, so the host must have the module loaded already.
+    ip link add "$IFACE" type wireguard ||
+        die "can't make $IFACE: load the wireguard module on the host (modprobe wireguard, and list it in /etc/modules-load.d/)"
 fi
 ip address replace "$A/$prefix" dev "$IFACE"
 wg set "$IFACE" listen-port "$WG_PORT" private-key "$KEY"
