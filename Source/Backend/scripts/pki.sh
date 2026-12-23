@@ -4,8 +4,9 @@
 # is fine, and chains made before P-384 became the default keep working). A signature's hash follows the
 # signer's curve: SHA-384 for P-384, SHA-256 for P-256.
 #
-#   pki.sh root     <root-dir>                       root CA, 10 years. Key encrypted with a passphrase; keep the
-#                                                    directory OFF the server (FR-SEC-013)
+#   pki.sh root     <root-dir>                       root CA, 10 years. Key encrypted with a passphrase that never
+#                                                    goes on the server; if the directory stays on the server, keep
+#                                                    it root-only and out of every container (FR-SEC-013)
 #   pki.sh issuing  <root-dir> <issuing-dir>         issuing CA, 5 years, signed by the root; may sign only leaves
 #   pki.sh server   <issuing-dir> <out-dir> <name>...  Asterisk's certificate; each name is a DNS name or an IP
 #   pki.sh device   <issuing-dir> <out-dir> <cn>     bench device certificate, key made here. Real phones make
@@ -20,7 +21,8 @@
 #                                                    the issuing CA), server.key, ca.crt. Pass the root's
 #                                                    certificate file, not its directory, if the key stays offline
 #
-# The root passphrase is prompted for, or read from PKI_ROOT_PASS if set (for scripted tests only).
+# The root passphrase is prompted for, or read from PKI_ROOT_PASS if set: scripted tests only, never in a
+# server's .env or anywhere on the server (FR-SEC-013).
 # Writes nothing over an existing key. Files land with mode 600 (keys) or 644.
 set -eu
 
@@ -63,7 +65,7 @@ root)
         -addext "subjectKeyIdentifier=hash" \
         -out "$d/root.crt"
     chmod 644 "$d/root.crt"
-    echo "Root CA: $d/root.crt (copy this to the server); key $d/root.key stays offline."
+    echo "Root CA: $d/root.crt; key $d/root.key, encrypted: keep it root-only and out of every container, and the passphrase off the server."
     ;;
 issuing)
     [ $# -eq 2 ] || die "usage: pki.sh issuing <root-dir> <issuing-dir>"
