@@ -20,3 +20,11 @@ CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=2048
 
 # RTP arrives every 20 ms and is drained once per frame; leave room for bursts.
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=16
+
+# Certificates are checked against their dates (the phone gets the time by SNTP before TLS).
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+# TLS buffers only while data moves, and the handshake's config freed after it: mutual TLS has to fit in
+# internal RAM beside USB audio on phones without PSRAM (keypad layout 1). sip-user-agent.md section 4.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT=y
