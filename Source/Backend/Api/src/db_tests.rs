@@ -479,3 +479,40 @@ async fn every_endpoint_hangs_up_on_silent_media() {
     .unwrap();
     assert_eq!(unset, 0, "the migration set it on existing endpoints");
 }
+
+// Tests: DS-MGT-001 (management-api) [FR-SEC-021] (the 11th failed sign-in from an address gets 429 with Retry-After, before any password check)
+#[tokio::test]
+async fn sign_in_is_throttled_per_address_behind_the_proxy() {
+    use axum::extract::ConnectInfo;
+    use tower::ServiceExt;
+    let Some(pool) = db().await else { return };
+    let state = crate::http::AppState {
+        pool,
+        pepper: std::sync::Arc::new(zeroize::Zeroizing::new(PEPPER)),
+        sip: std::sync::Arc::new(sip()),
+        ca: None,
+        sessions: Default::default(),
+        secure_cookie: false,
+        guard: Default::default(),
+    };
+    let app = crate::http::router(state, None);
+    let try_sign_in = |client: &'static str| {
+        let app = app.clone();
+        async move {
+            let mut req = axum::http::Request::post("/api/session")
+                .header("content-type", "application/json")
+                .header("x-forwarded-for", client)
+                .body(axum::body::Body::from(format!(r#"{{"email":"{}","password":"wrong password"}}"#, email())))
+                .unwrap();
+            req.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))));
+            app.oneshot(req).await.unwrap()
+        }
+    };
+    for _ in 0..crate::guard::PER_ADDRESS {
+        assert_eq!(try_sign_in("203.0.113.77").await.status(), axum::http::StatusCode::BAD_REQUEST);
+    }
+    let res = try_sign_in("203.0.113.77").await;
+    assert_eq!(res.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
+    assert!(res.headers()["retry-after"].to_str().unwrap().parse::<u64>().unwrap() > 0);
+    assert_eq!(try_sign_in("203.0.113.78").await.status(), axum::http::StatusCode::BAD_REQUEST, "another client is unaffected");
+}
