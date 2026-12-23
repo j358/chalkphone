@@ -24,11 +24,11 @@ mobile                                   server (internet mode)
 | Asterisk | this repo | A TCP transport on the tunnel address only; contacts' accounts bound to it |
 | UDP port forward, firewall on the interface, tunnel subnet | deployment | As for 5061 ([FR-SEC-007](../../Requirements/domain/security-and-privacy.md#2-exposure)) |
 
-Only `SIP_MODE=internet` starts the tunnel. Settings (`.env`): `WG_PORT` (UDP), `WG_SUBNET` (a private IPv4 /24 or IPv6 /64; the server takes its first address, A), `WG_ENDPOINT` (the public name or address mobiles dial, with the port), `WG_IFACE` (the interface name, default `wg0`, so deployment's firewall and gate rules can match it). No defaults for the subnet or endpoint in tracked files.
+Only `SIP_MODE=internet` starts the tunnel. Settings (`.env`): `WG_PORT` (UDP), `WG_SUBNET` (a private IPv4 /24 or IPv6 /64; the server takes its first address, A), `WG_ENDPOINT` (the public name or address mobiles dial, with the port), `WG_IFACE` (the interface name, default `wg0`, so deployment's firewall rules can match it). No defaults for the subnet or endpoint in tracked files.
 
 ## 2. Tunnel
 
-- **Server side:** one peer per contact account, `AllowedIPs` = that peer's single address. No IP forwarding on the interface. The interface accepts only, and only to A: TCP to Asterisk's tunnel port, UDP to the RTP range (the same 10000–10099 as the public side), and, if §6 is on, TCP 443. Everything else from a peer is dropped, so peers can't reach each other, the host's other services, or any other network ([FR-SEC-022](../../Requirements/domain/security-and-privacy.md#2-exposure)). The firewall rule set is deployment's, and so is letting `WG_IFACE` through the 443 gate when it is closed (§6); the `wireguard` service refuses to start if forwarding is on for the interface.
+- **Server side:** one peer per contact account, `AllowedIPs` = that peer's single address. No IP forwarding on the interface. The interface accepts only, and only to A: TCP to Asterisk's tunnel port, and UDP to the RTP range (the same 10000–10099 as the public side). Not 443: the web app is public only (§6). Everything else from a peer is dropped, so peers can't reach each other, the host's other services, or any other network ([FR-SEC-022](../../Requirements/domain/security-and-privacy.md#2-exposure)). The firewall rule set is deployment's; the `wireguard` service refuses to start if forwarding is on for the interface.
 - **Mobile side** (the config the server hands out):
 
   ```
@@ -38,12 +38,11 @@ Only `SIP_MODE=internet` starts the tunnel. Settings (`.env`): `WG_PORT` (UDP), 
   [Peer]
   PublicKey  = <server>
   Endpoint   = <WG_ENDPOINT>
-  AllowedIPs = <A>/32                   (or /128): the server's tunnel address only;
-                                        with §6 on, also <public address>/32
+  AllowedIPs = <A>/32                   (or /128): the server's tunnel address only
   PersistentKeepalive = 25
   ```
 
-  No `DNS` line: the mobile keeps its own DNS. Only traffic to A (and, with §6, to the public address) enters the tunnel.
+  No `DNS` line: the mobile keeps its own DNS, and nothing but traffic to A enters the tunnel. The config holds no address of the home: `Endpoint` is `WG_ENDPOINT` by name. The WireGuard apps resolve it when the tunnel starts, so after a (rare) change of the home's public address, a running tunnel recovers when the mobile changes network or the tunnel is restarted; no one is set up again.
 - **Addresses:** taken from `WG_SUBNET` in order, never reused while a peer holds one; a removed contact's address is freed.
 
 ## 3. Keys
@@ -67,16 +66,12 @@ Only `SIP_MODE=internet` starts the tunnel. Settings (`.env`): `WG_PORT` (UDP), 
 - **The XML:** identity `sip:<number>@<A>`, proxy and route `<sip:A:WG_SIP_PORT;transport=tcp>`, `media_encryption=srtp` mandatory, ICE off, `transient_provisioning=1` so Linphone doesn't fetch it again at each start. No name: the server has none in plaintext ([FR-MGT-019](../../Requirements/domain/management.md#6-names)). On a LAN‑only server, the proxy is `SIP_HOST` over UDP and SRTP follows `SIP_SRTP`.
 - **Delivery:** a QR code holding the URL, for Linphone's "fetch remote configuration" scanner, and a `linphone-config:` link to tap when the page is open on the mobile *(both to check on iOS and Android Linphone)*.
 
-## 6. The web app over the tunnel (optional)
+## 6. The web app over the tunnel: not chosen
 
-When deployment closes public 443 ([ADR-016](../../Decisions/ADR-016-public-web-app.md) decision 4), mobiles with a tunnel can still reach the app over it, at its usual public name and certificate. Off until deployment has tested it.
+The web app is on public 443 only ([ADR-016](../../Decisions/ADR-016-public-web-app.md)). If deployment closes 443, it is closed to tunnel peers too. Two ways to reach it through the tunnel were considered and not taken:
 
-- **Routing:** the mobile's DNS still answers the public address. With §6 on, the config's `AllowedIPs` also holds that address (/32), so connections to it enter the tunnel.
-- **Answering:** the server doesn't own the public address (the router does), so on `WG_IFACE` only, deployment redirects TCP 443 for it to A (a DNAT; replies follow by connection tracking). Caddy listens on all addresses, so it answers there with the public certificate. The public address is not added to the server as a local address. Deployment keeps the rule's address current.
-- **Mobiles only:** the endpoint resolves to the same address now in `AllowedIPs`. The iOS and Android WireGuard apps keep their own UDP outside the tunnel *(reasoned, to confirm on devices)*; desktop `wg-quick` would loop. Only mobiles are in scope.
-- **More enters the tunnel:** every connection from that mobile to the home public address goes in, 5061 and any other forward included. The firewall drops all but 443 to A, so this costs nothing but is wider than §2's default.
-- **Address in the config:** the public address is written into configs handed out once. If it changes, each contact's tunnel must be set up again; the app marks every contact "set up app again" when it sees the address change.
-- **Not chosen:** the app at `https://A/` with the internal CA's certificate. No address in configs, but each mobile would have to trust the ChalkPhone root.
+- **Routing the home's public address into the tunnel**, with the server answering for it there (a DNAT on `WG_IFACE`). `AllowedIPs` can't hold a name, so the public address would be written into every contact's config, and a change of address would mean setting up every contact's tunnel again. It would also only work on mobiles: desktop `wg-quick` loops when the endpoint address is also in `AllowedIPs`.
+- **The app at `https://A/`** with the internal CA's certificate. No address in configs, but each mobile would have to trust the ChalkPhone root.
 
 ## 7. Setup page
 
@@ -91,7 +86,7 @@ Both steps can be redone separately. A note says calls may only ring while Linph
 
 | Check | How |
 |---|---|
-| Tunnel scope | From a peer: Asterisk's tunnel port and the RTP range answer; SSH, Postgres, another peer's address, the host's LAN and the internet don't |
+| Tunnel scope | From a peer: Asterisk's tunnel port and the RTP range answer; 443, SSH, Postgres, another peer's address, the host's LAN and the internet don't |
 | Server key unreadable to web | The web container has no path to the `wireguard` volume |
 | Contact key not stored | After setup, no table, log or later response holds the private key |
 | Removal | Remove or turn off a contact: its tunnel stops within 5 s, and its registration with it |
@@ -99,6 +94,5 @@ Both steps can be redone separately. A note says calls may only ring while Linph
 | Accounts per path | A contact's login over 5061 (with a phone certificate) is refused; a phone's login through a tunnel is refused |
 | SRTP | A call offer from the tunnel without SDES gets 488 |
 | Media in the tunnel | SDP sent to a tunnel peer carries A, and its RTP arrives on `WG_IFACE`, not through the public forward |
-| Web over tunnel (§6) | With public 443 closed by the gate: the app loads through a mobile's tunnel with its public certificate; 5061 sent into the tunnel is dropped |
 | Settings link | Second fetch, and a fetch after 15 minutes, get 410; the previous SIP password stops after the first fetch |
 | Real devices | WireGuard and Linphone on an iPhone and an Android phone: set up by QR and by link, call a phone both ways, note whether an incoming call rings with Linphone in the background |
