@@ -42,7 +42,7 @@ A cloud host shares no home network, so only the first point applies. Verified b
 
 **[FR-SEC-009]** An internet‑facing server does not listen for SIP on UDP or TCP port 5060.
 
-**[FR-SEC-021]** When the parents' web app is reachable from the internet, guessing is limited: after 10 failed sign‑ins or first‑login codes from one address within 15 minutes, that address is refused until the 15 minutes are up, and likewise after 10 failed sign‑ins to one account from anywhere. Each failure and refusal is logged with the client's address and never the email, so the host can ban repeat offenders. Password checks are limited to a few at once, so a burst of sign‑ins can't exhaust the server's memory.
+**[FR-SEC-021]** When the parents' web app is reachable from the internet, guessing is limited: after 10 failed sign‑ins or first‑login codes from one address within 15 minutes, that address is refused until the 15 minutes are up, and likewise after 10 failed sign‑ins to one account from anywhere. After 100 failures from all addresses together within 15 minutes, sign‑in and codes pause for everyone until the 15 minutes are up. Each failure and refusal is logged with the client's address and never the email, so the host can ban repeat offenders. Password checks are limited to a few at once, so a burst of sign‑ins can't exhaust the server's memory.
 
 **[FR-SEC-020]** The admin web pages are served only on their own listener, never on the parents' web address. By default that listener accepts connections only from the server itself.
 

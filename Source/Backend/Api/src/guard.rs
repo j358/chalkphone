@@ -1,8 +1,11 @@
 //! Limits on the endpoints anyone can reach, for a web app open to the internet (management-api §5): sign-in
 //! and first-login codes. Failures are counted per client address and per account; past a limit the endpoint
 //! answers 429 until the window ends. Password checks (argon2, about 19 MB each) run a few at a time, so a burst
-//! can't exhaust memory. Every failure and refusal is logged as one line, `auth failed ip=<addr> what=<what>` or
-//! `auth throttled ip=<addr> what=<what>`, for fail2ban; never with the email (ADR-012).
+//! can't exhaust memory. Failures from every address together have a limit too, against guessing spread over
+//! many addresses and accounts (credential stuffing): past it, sign-in and codes pause for everyone until the
+//! window ends. Every failure and refusal is logged as one line, `auth failed ip=<addr> what=<what>` or
+//! `auth throttled ip=<addr> what=<what>`, and the pause once as `auth paused failures=<n>`, for fail2ban and the
+//! host's alerts; never with the email (ADR-012).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
@@ -22,6 +25,8 @@ pub const PER_ADDRESS: u32 = 10;
 /// Failed sign-ins for one account within the window before it is refused, from anywhere. A parent locked out
 /// this way waits out the window; a correct password resets the count.
 pub const PER_ACCOUNT: u32 = 10;
+/// Failures from all addresses together within the window before sign-in and codes pause for everyone.
+pub const OVERALL: u32 = 100;
 /// Password checks running at once; more wait, up to `HASH_WAIT`.
 pub const HASHES: usize = 2;
 const HASH_WAIT: Duration = Duration::from_secs(10);
@@ -36,12 +41,18 @@ struct Window {
 pub struct Guard {
     addresses: Mutex<HashMap<IpAddr, Window>>,
     accounts: Mutex<HashMap<[u8; 32], Window>>,
+    overall: Mutex<HashMap<(), Window>>,
     hashes: Semaphore,
 }
 
 impl Default for Guard {
     fn default() -> Self {
-        Self { addresses: Mutex::default(), accounts: Mutex::default(), hashes: Semaphore::new(HASHES) }
+        Self {
+            addresses: Mutex::default(),
+            accounts: Mutex::default(),
+            overall: Mutex::default(),
+            hashes: Semaphore::new(HASHES),
+        }
     }
 }
 
@@ -65,7 +76,8 @@ fn blocked<K: std::hash::Hash + Eq>(map: &Mutex<HashMap<K, Window>>, key: &K, li
     (w.fails >= limit && now < end).then(|| end - now)
 }
 
-fn count<K: std::hash::Hash + Eq>(map: &Mutex<HashMap<K, Window>>, key: K, now: Instant) {
+/// Counts a failure; returns the count in the current window.
+fn count<K: std::hash::Hash + Eq>(map: &Mutex<HashMap<K, Window>>, key: K, now: Instant) -> u32 {
     let mut map = map.lock().unwrap();
     if map.len() >= SWEEP_AT {
         map.retain(|_, w| now < w.start + WINDOW);
@@ -75,6 +87,7 @@ fn count<K: std::hash::Hash + Eq>(map: &Mutex<HashMap<K, Window>>, key: K, now: 
         *w = Window { start: now, fails: 0 };
     }
     w.fails += 1;
+    w.fails
 }
 
 impl Guard {
@@ -83,6 +96,7 @@ impl Guard {
         let wait = blocked(&self.addresses, &bucket(ip), PER_ADDRESS, now)
             .into_iter()
             .chain(account.and_then(|a| blocked(&self.accounts, a, PER_ACCOUNT, now)))
+            .chain(blocked(&self.overall, &(), OVERALL, now))
             .max();
         match wait {
             Some(wait) => {
@@ -99,6 +113,9 @@ impl Guard {
         count(&self.addresses, bucket(ip), now);
         if let Some(a) = account {
             count(&self.accounts, a, now);
+        }
+        if count(&self.overall, (), now) == OVERALL {
+            tracing::warn!(target: "auth", failures = OVERALL, "auth paused");
         }
     }
 
@@ -177,6 +194,20 @@ mod tests {
         assert!(g.check(B, Some(&[8u8; 32]), "sign_in", t0).is_ok(), "other accounts are unaffected");
         g.succeeded(&acct);
         assert!(g.check(B, Some(&acct), "sign_in", t0).is_ok());
+    }
+
+    // Tests: DS-MGT-001 (management-api) [FR-SEC-021] (failures spread over many addresses and accounts pause sign-in for everyone)
+    #[test]
+    fn failures_from_everywhere_together_pause_sign_in() {
+        let g = Guard::default();
+        let t0 = Instant::now();
+        for i in 0..OVERALL {
+            let ip = IpAddr::from([10, (i / 250) as u8, 0, (i % 250) as u8]);
+            assert!(g.check(ip, None, "sign_in", t0).is_ok());
+            g.failed(ip, Some([i as u8; 32]), "sign_in", t0);
+        }
+        assert!(g.check(B, Some(&[255u8; 32]), "sign_in", t0).is_err(), "a fresh address and account wait too");
+        assert!(g.check(B, None, "sign_in", t0 + WINDOW).is_ok());
     }
 
     #[test]

@@ -10,9 +10,9 @@ Putting the app behind WireGuard was the alternative: nothing reachable without 
 
 ## Decision
 1. **The app is served on 443 to everyone**, through Caddy on the same host. The service listens on loopback only.
-2. **The service limits guessing itself** ([management-api §5](../Design/backend/management-api.md#5-internet-exposure)): per client address and per account on sign‑in, per address on first‑login codes, 429 past the limit; password checks a few at a time. Each failure is logged, with the address and never the email, for fail2ban.
+2. **The service limits guessing itself** ([management-api §5](../Design/backend/management-api.md#5-internet-exposure)): per client address and per account on sign‑in, per address on first‑login codes, and failures from all addresses together, 429 past a limit; password checks a few at a time. Each failure is logged, with the address and never the email, for fail2ban.
 3. **Security headers are set by the service** and repeated by Caddy only where missing: a strict content security policy, no framing, Web Serial allowed and other device permissions off, HSTS over HTTPS.
-4. **The host adds its own layers** (deployment's to own): Let's Encrypt over TLS‑ALPN‑01 on 443, so port 80 stays closed and no DNS credential sits on the server; request size and timeout limits in Caddy; no access log, since setup codes travel in URL paths; fail2ban on the service's `auth failed` line with an alert on each ban; per‑source connection limits in the firewall; an outside uptime check and a certificate expiry alert.
+4. **The host adds its own layers** (deployment's to own): Let's Encrypt over TLS‑ALPN‑01 on 443, so port 80 stays closed and no DNS credential sits on the server; request size and timeout limits in Caddy; no access log, since setup codes travel in URL paths; fail2ban on the service's `auth failed` line with an alert on each ban; per‑source connection limits in the firewall; an outside uptime check and a certificate expiry alert; and a switch that closes 443 to all but the home network, by hand or automatically on a burst of bans or the service's `auth paused` line, reopening after a set time, with an alert. Calls are unaffected: phones use their own port.
 5. **Not now:** a rate‑limiting Caddy build (a custom build to maintain, covered by 2–4), geo‑blocking (breaks parents abroad), and a second factor (still deferred, decided before other families join).
 
 ## Alternatives
@@ -28,6 +28,7 @@ Putting the app behind WireGuard was the alternative: nothing reachable without 
 - [FR-SEC-021](../Requirements/domain/security-and-privacy.md#2-exposure) is new and holds for any internet‑facing web app.
 - A parent can be locked out for 15 minutes by someone failing sign‑ins to their email on purpose; the right password still works once the window ends. Accepted for a small service; a second factor would let the per‑account limit be looser.
 - Counts reset when the service restarts.
+- Closing 443, or the overall limit, locks every parent out of the app for a while; that is what a flood would do anyway, and the operator is alerted. Neither helps against a flood that fills the home's connection; only an upstream service could, and that would see parents' traffic.
 - The `auth failed` line format is an interface with deployment's fail2ban filter; change both together.
 - ADR-015's note that an internet‑facing server would use DNS‑01 is replaced by TLS‑ALPN‑01 here.
 - The second factor stays deferred ([management.md §7](../Requirements/domain/management.md#7-deferred)).
