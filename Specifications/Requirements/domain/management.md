@@ -40,7 +40,7 @@ This specification defines what a parent can do in the ChalkPhone web app. It is
 
 **[FR-MGT-005]** Removing a phone or contact stops it registering and calling within 5 s, and removes it from every allow‑list and link, including other households'.
 
-**[FR-MGT-006]** A parent can set up a contact's softphone app by scanning a QR code shown in the app *(partial: `scripts/provision.sh` does this from the command line today)*.
+**[FR-MGT-006]** A parent can set up a contact's softphone app from the web app, by scanning a QR code or opening a link on the mobile. On an internet‑facing server this sets up the WireGuard tunnel first, then the softphone ([ADR-017](../../Decisions/ADR-017-contacts-apps-over-wireguard.md)) *(partial: `scripts/provision.sh` does the LAN case from the command line today)*.
 
 ---
 
