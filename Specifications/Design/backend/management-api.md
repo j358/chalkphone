@@ -55,7 +55,7 @@ Accounts are addressed by number.
 | PUT | `/api/accounts/{number}/grants/{other}` | Set my household's side: `can_call`, `can_receive` |
 | PUT/DELETE | `/api/phones/{number}/speed-dials/{code}` | Assign or clear a 1–3 digit speed dial |
 | POST | `/api/phones/{number}/call-now` | Start a call to a contact |
-| POST | `/api/phones/{number}/certificate` | Sign the phone's certificate request `{"csr": base64 DER}` during setup; returns the certificate, the issuing CA and the root, and records the expiry ([tls-and-srtp §3](tls-and-srtp.md#3-pki)). `409 no_ca` when the server has no issuing CA |
+| POST | `/api/phones/{number}/certificate` | Sign the phone's certificate request `{"csr": base64 DER}` during setup; returns the certificate and the root the phone checks the server against (`certificate`, `root_ca`, `not_after`), and records the expiry ([tls-and-srtp §3](tls-and-srtp.md#3-pki)). The phone CA that signs it stays on the server. `409 no_ca` when the server has no phone CA |
 | POST | `/api/accounts/{number}/credentials` | Issue a fresh SIP password (returned once, `no-store`) for phone setup ([device-setup.md](../phone-client/device-setup.md)) or a contact's app |
 | GET | `/api/accounts/{number}/grants` | Every party the account can see, with both sides of each pair. Across a link the other side is read‑only; within the household the web app sets both sides of a call direction together ([web-app §2](../frontend/web-app.md#2-conventions)) |
 | GET | `/api/phones/{number}/speed-dials` | List a phone's speed dials |

@@ -128,21 +128,21 @@ pub fn url_host(url: &str) -> Option<String> {
 
 #[derive(clap::Args, Debug, Clone)]
 pub struct CaArgs {
-    /// Directory holding the issuing CA as `scripts/pki.sh issuing` writes it: issuing.crt, issuing.key (readable
-    /// by this service only) and root.crt. Without issuing.crt there, phone certificates aren't signed.
-    #[arg(long, env = "ISSUING_CA_DIR")]
-    pub issuing_ca_dir: Option<std::path::PathBuf>,
+    /// Directory holding the phone CA as `scripts/pki.sh phone-ca` writes it: phone-ca.crt, phone-ca.key
+    /// (readable by this service only) and root.crt. Without phone-ca.crt there, phone certificates aren't signed.
+    #[arg(long, env = "PHONE_CA_DIR")]
+    pub phone_ca_dir: Option<std::path::PathBuf>,
 }
 
 impl CaArgs {
-    /// The issuing CA, or None when none is installed. A half-installed one is an error.
+    /// The phone CA, or None when none is installed. A half-installed one is an error.
     pub fn load(&self) -> anyhow::Result<Option<crate::pki::Ca>> {
-        let Some(dir) = &self.issuing_ca_dir else { return Ok(None) };
-        let (cert, key, root) = (dir.join("issuing.crt"), dir.join("issuing.key"), dir.join("root.crt"));
+        let Some(dir) = &self.phone_ca_dir else { return Ok(None) };
+        let (cert, key, root) = (dir.join("phone-ca.crt"), dir.join("phone-ca.key"), dir.join("root.crt"));
         if !cert.exists() {
             return Ok(None);
         }
-        crate::pki::Ca::load(&cert, &key, &root).map(Some).with_context(|| format!("issuing CA in {}", dir.display()))
+        crate::pki::Ca::load(&cert, &key, &root).map(Some).with_context(|| format!("phone CA in {}", dir.display()))
     }
 }
 

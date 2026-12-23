@@ -36,14 +36,15 @@ Config changes under `Asterisk/conf/` take effect with `docker compose restart a
 
 ### SIP over TLS (`SIP_TLS`)
 
-`SIP_TLS=yes` adds a TLS transport on 5061 with a self‑signed certificate: a test, phones must accept any certificate. `SIP_TLS=mutual` is the internet‑facing front door ([tls-and-srtp.md](../../Specifications/Design/backend/tls-and-srtp.md)): only devices with a ChalkPhone CA certificate get past the handshake. For `mutual`, make the CA and Asterisk's files with `scripts/pki.sh`, on a machine you trust, never the server, for the root:
+`SIP_TLS=yes` adds a TLS transport on 5061 with a self‑signed certificate: a test, phones must accept any certificate. `SIP_TLS=mutual` is the internet‑facing front door ([tls-and-srtp.md](../../Specifications/Design/backend/tls-and-srtp.md)): only devices with a certificate from the phone CA get past the handshake. For `mutual`, make the CAs and Asterisk's files with `scripts/pki.sh` (the root's passphrase never goes on the server, [FR-SEC-013](../../Specifications/Requirements/domain/security-and-privacy.md#4-provisioning-secrets)):
 
 ```bash
-scripts/pki.sh root    pki/root                     # once; passphrase in the password manager; pki/root stays offline
-scripts/pki.sh issuing pki/root pki/issuing          # every 2 years
-scripts/pki.sh server  pki/issuing pki/server <sip-host-name-or-ip>...
-scripts/pki.sh asterisk pki/root pki/issuing pki/server tls   # copy tls/ to ~/kidphone/tls on the server
-scripts/pki.sh device  pki/issuing pki/dev <cn>      # bench clients only; phones will send a CSR
+scripts/pki.sh root     pki/root                    # once; passphrase in the password manager, never on the server
+scripts/pki.sh issuing  pki/root pki/issuing         # signs the server's certificate only
+scripts/pki.sh server   pki/issuing pki/server <sip-host-name-or-ip>...
+scripts/pki.sh phone-ca secrets/phone-ca pki/root    # signs phones' certificates; replace it to revoke every phone
+scripts/pki.sh asterisk pki/issuing pki/server secrets/phone-ca tls   # copy tls/ to ~/kidphone/tls on the server
+scripts/pki.sh device   secrets/phone-ca pki/dev <cn>   # bench clients only; phones send a CSR
 ```
 
 `entrypoint.sh` is built into the image, so a new TLS mode needs an `IMAGE_TAG` that includes it; after that, changing `SIP_TLS` in `.env` takes `docker compose up -d asterisk` (a plain restart keeps the old environment). UDP and TCP 5060 stay open in both modes for now. An endpoint uses TLS only once its `transport` is `transport-tls`.

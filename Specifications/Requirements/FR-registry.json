@@ -1247,8 +1247,8 @@
     "status": "implemented"
   },
   "FR-SEC-013": {
-    "title": "The root CA private key is never stored on the server",
-    "label": "ca-key-offline",
+    "title": "Root CA key on the server only encrypted, passphrase elsewhere, out of the services' reach",
+    "label": "ca-key-guarded",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
       "Backend/Asterisk"

@@ -90,7 +90,7 @@ class Phone:
 
 
 def sign(api: str, login: str, number: str, csr: str) -> dict:
-    """The server signs the phone's request: returns certificate, issuing_ca, root_ca (base64 DER), not_after."""
+    """The server signs the phone's request: returns certificate, root_ca (base64 DER), not_after."""
     password = os.environ.get("CHALKPHONE_API_PASS") or getpass.getpass(f"password for {login}: ")
     web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
 

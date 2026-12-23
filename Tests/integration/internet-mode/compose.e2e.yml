@@ -28,4 +28,4 @@ services:
     network_mode: service:netns
     volumes:
       - ${E2E_DIR}/secrets/email_pepper:/run/secrets/email_pepper:ro
-      - ${E2E_DIR}/secrets/issuing-ca:/run/secrets/issuing-ca:ro
+      - ${E2E_DIR}/secrets/phone-ca:/run/secrets/phone-ca:ro

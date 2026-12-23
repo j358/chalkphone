@@ -88,15 +88,15 @@ services:
       # Every account's transport and SRTP follow these, set again at each start (tls-and-srtp §1).
       SIP_MODE: ${SIP_MODE:-lan}
       SIP_SRTP: ${SIP_SRTP:-no}
-      # The issuing CA signs phones' certificates during setup (tls-and-srtp §3). Absent: phones get none.
-      ISSUING_CA_DIR: /run/secrets/issuing-ca
+      # The phone CA signs phones' certificates during setup (tls-and-srtp §3). Absent: phones get none.
+      PHONE_CA_DIR: /run/secrets/phone-ca
       # A registered phone that stays unregistered this long is reported to ALERT_URL (FR-OPS-005).
       ALERT_URL: ${ALERT_URL:-}
       ALERT_TOKEN: ${ALERT_TOKEN:-}
       ALERT_AFTER_SECONDS: ${ALERT_AFTER_SECONDS:-300}
     volumes:
       - ./secrets/email_pepper:/run/secrets/email_pepper:ro
-      - ./secrets/issuing-ca:/run/secrets/issuing-ca:ro
+      - ./secrets/phone-ca:/run/secrets/phone-ca:ro
     depends_on:
       dbmigrate:
         condition: service_completed_successfully

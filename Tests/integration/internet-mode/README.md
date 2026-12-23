@@ -3,7 +3,7 @@
 Checks a server in `SIP_MODE=internet` against the verification plan in [tls-and-srtp §7](../../../Specifications/Design/backend/tls-and-srtp.md#7-verification-plan). It uses the published images, the compose file and the Asterisk config from this checkout:
 
 - no SIP on 5060, over TCP or UDP;
-- no SIP at all without a ChalkPhone client certificate, or with one from another CA;
+- no SIP at all without a ChalkPhone client certificate, with one from another CA, or with one chained to the ChalkPhone root instead of the phone CA (sent with its CA);
 - the server's certificate checks out against the ChalkPhone root and its name;
 - the right certificate with the wrong password is still refused;
 - phones get their certificates from the setup endpoint, keeping their own key's curve, and register over mutual TLS;

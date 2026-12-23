@@ -61,7 +61,7 @@ A cloud host shares no home network, so only the first point applies. Verified b
 
 **[FR-SEC-012]** A provisioning file that contains a SIP password is served only from an unguessable URL (at least 128 random bits), only for a time window the operator sets, and from a directory that cannot be listed.
 
-**[FR-SEC-013]** The root CA private key is never stored on the server.
+**[FR-SEC-013]** The root CA private key is kept on the server only encrypted, under a passphrase that is never stored on the server, and never where the ChalkPhone services can read it: no container, volume or image holds it. Keeping it off the server entirely remains the aim once there is a second safe place for it.
 
 **[FR-SEC-018]** A phone's Wi‑Fi password never reaches the server. The parent enters it in the browser during setup, and only the browser and the phone see it.
 

@@ -29,7 +29,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub pepper: Arc<Zeroizing<[u8; 32]>>,
     pub sip: Arc<SipArgs>,
-    /// The issuing CA, when installed: signs phones' certificates during setup.
+    /// The phone CA, when installed: signs phones' certificates during setup.
     pub ca: Option<Arc<crate::pki::Ca>>,
     pub sessions: Arc<SessionStore>,
     /// Adds `Secure` to the session cookie, and HSTS, when parents reach the app over HTTPS.
@@ -438,7 +438,7 @@ struct CertRequest {
 }
 
 /// Signs a phone's certificate request during setup (tls-and-srtp §3). Returns the certificate for `SET cert`,
-/// with the issuing CA and the root the phone verifies the server against.
+/// with the root the phone verifies the server against. The phone CA itself stays on the server: phones never need it.
 async fn sign_certificate(
     State(st): State<AppState>,
     p: Parent,
@@ -458,7 +458,6 @@ async fn sign_certificate(
     let b64 = |d: &[u8]| data_encoding::BASE64.encode(d);
     Ok(Json(json!({
         "certificate": b64(&signed.der),
-        "issuing_ca": b64(&ca.issuing_der),
         "root_ca": b64(&ca.root_der),
         "not_after": signed.not_after.unix_timestamp(),
     })))
