@@ -724,7 +724,7 @@
     "status": "specified"
   },
   "FR-MGT-006": {
-    "title": "Contact's softphone is set up by scanning a QR code",
+    "title": "Contact's softphone is set up from the web app by QR code or link; tunnel first on an internet-facing server",
     "label": "qr-provisioning",
     "domain": "domain/management.md",
     "architecture": [
@@ -733,7 +733,8 @@
     ],
     "design": [
       "DS-MGT-001",
-      "DS-MGT-003"
+      "DS-MGT-003",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "partial"
@@ -1163,7 +1164,7 @@
     "status": "specified"
   },
   "FR-SEC-008": {
-    "title": "Internet-facing server: SIP only over TLS 1.2+ with a ChalkPhone CA client certificate",
+    "title": "Internet-facing server: SIP from the internet only over TLS 1.2+ with a phone CA client certificate; contacts' apps through the tunnel",
     "label": "mutual-tls",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
@@ -1172,20 +1173,22 @@
     ],
     "design": [
       "DS-PHN-003",
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
   },
   "FR-SEC-009": {
-    "title": "Internet-facing server: no SIP listener on port 5060",
+    "title": "Internet-facing server: no SIP on 5060 on any internet-reachable address; TCP only inside the tunnel",
     "label": "no-5060",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
       "Backend/Asterisk"
     ],
     "design": [
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1213,7 +1216,8 @@
     ],
     "design": [
       "DS-PHN-003",
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1241,7 +1245,8 @@
     ],
     "design": [
       "DS-MGT-001",
-      "DS-SEC-001"
+      "DS-SEC-001",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1424,5 +1429,32 @@
     ],
     "tests": [],
     "status": "implemented"
+  },
+  "FR-SEC-022": {
+    "title": "WireGuard tunnel reaches only the ChalkPhone services on the server; contacts' accounts only through it",
+    "label": "tunnel-scope",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-004"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-SEC-023": {
+    "title": "Each contact app's tunnel key is made by the server, handed over once, never stored; closed within 5 s on removal",
+    "label": "tunnel-keys",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-SEC-004"
+    ],
+    "tests": [],
+    "status": "specified"
   }
 }

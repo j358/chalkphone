@@ -152,6 +152,21 @@
     ],
     "status": "specified"
   },
+  "DS-SEC-004": {
+    "title": "Contacts' apps over WireGuard: tunnel, keys, SIP transport, Linphone settings link",
+    "label": "wireguard",
+    "design": "backend/wireguard.md",
+    "frs": [
+      "FR-MGT-006",
+      "FR-SEC-008",
+      "FR-SEC-009",
+      "FR-SEC-010",
+      "FR-SEC-012",
+      "FR-SEC-022",
+      "FR-SEC-023"
+    ],
+    "status": "specified"
+  },
   "DS-MGT-001": {
     "title": "Management API (Rust)",
     "label": "management-api",
