@@ -981,6 +981,42 @@
     "tests": [],
     "status": "specified"
   },
+  "FR-MGT-027": {
+    "title": "Signed-in password change: current password, new twice; names kept; other sign-ins end",
+    "label": "password-change",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-028": {
+    "title": "Signed-in email change: password, new address twice; unique; other sign-ins end; no email sent",
+    "label": "email-change",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
   "FR-MGT-025": {
     "title": "Separate admin logins; first made on the command line; every function on CLI and admin pages",
     "label": "admin-logins",
