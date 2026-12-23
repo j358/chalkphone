@@ -18,7 +18,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::accounts::{self, Kind};
-use crate::{auth, links, names};
+use crate::guard::{ClientIp, Guard};
+use crate::{auth, crypto, links, names};
 use crate::config::SipArgs;
 use crate::error::{ApiJson, AppError, AppResult};
 use crate::session::{self, SessionStore};
@@ -31,8 +32,10 @@ pub struct AppState {
     /// The issuing CA, when installed: signs phones' certificates during setup.
     pub ca: Option<Arc<crate::pki::Ca>>,
     pub sessions: Arc<SessionStore>,
-    /// Adds `Secure` to the session cookie when parents reach the app over HTTPS.
+    /// Adds `Secure` to the session cookie, and HSTS, when parents reach the app over HTTPS.
     pub secure_cookie: bool,
+    /// Limits on sign-in and first-login codes (guard.rs).
+    pub guard: Arc<Guard>,
 }
 
 impl FromRef<AppState> for PgPool {
@@ -67,15 +70,45 @@ pub fn router(state: AppState, static_dir: Option<&std::path::Path>) -> Router {
         .route("/api/sip-server", get(sip_server))
         .route("/api/names", get(list_names))
         .route("/api/names/{number}", put(set_name).delete(clear_name))
-        .route("/api/{*rest}", any(|| async { AppError::NotFound }))
-        .with_state(state);
-    match static_dir {
+        .route("/api/{*rest}", any(|| async { AppError::NotFound }));
+    let hsts = state.secure_cookie;
+    let api = api.with_state(state);
+    let app = match static_dir {
         Some(dir) => api.fallback_service(
             axum::middleware::from_fn(cache_headers)
                 .layer(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")))),
         ),
         None => api.fallback(|| async { AppError::NotFound }),
+    };
+    app.layer(axum::middleware::from_fn(move |req, next| security_headers(req, next, hsts)))
+}
+
+/// What the browser may do with our pages (management-api §5). Scripts, styles and requests come only from this
+/// origin (the build has no inline script or style; fonts are inlined as `data:`); nothing may frame the app;
+/// Web Serial stays allowed for phone setup and every other device permission is off. Caddy sets the same with
+/// `?`, so these win. HSTS only when the app is served over HTTPS.
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; \
+                   connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const PERMISSIONS: &str = "serial=(self), camera=(), microphone=(), geolocation=(), usb=(), hid=(), bluetooth=(), \
+                           payment=(), display-capture=()";
+
+// Verifies: DS-MGT-001 (management-api) [FR-SEC-021] (security headers on every response)
+async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next, hsts: bool) -> Response {
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    let set = |h: &mut HeaderMap, k: &'static str, v: &'static str| {
+        h.insert(axum::http::HeaderName::from_static(k), HeaderValue::from_static(v));
+    };
+    set(h, "content-security-policy", CSP);
+    set(h, "permissions-policy", PERMISSIONS);
+    set(h, "x-content-type-options", "nosniff");
+    set(h, "referrer-policy", "no-referrer");
+    set(h, "x-frame-options", "DENY");
+    set(h, "cross-origin-opener-policy", "same-origin");
+    if hsts {
+        set(h, "strict-transport-security", "max-age=31536000");
     }
+    res
 }
 
 /// Vite names the files under `/assets/` by content hash, so they never change and can be cached for a year.
@@ -144,8 +177,25 @@ struct SignIn {
     password: String,
 }
 
-async fn sign_in(State(st): State<AppState>, ApiJson(body): ApiJson<SignIn>) -> AppResult<Response> {
-    let s = auth::sign_in(&st.pool, &st.pepper, &body.email, &body.password).await?;
+// Verifies: DS-MGT-001 (management-api) [FR-SEC-021] (sign-in limited per address and per account; password checks a few at a time)
+async fn sign_in(
+    State(st): State<AppState>,
+    ClientIp(ip): ClientIp,
+    ApiJson(body): ApiJson<SignIn>,
+) -> AppResult<Response> {
+    let account = crypto::email_lookup(&st.pepper, &body.email);
+    let now = std::time::Instant::now();
+    st.guard.check(ip, Some(&account), "sign_in", now)?;
+    let _turn = st.guard.hashing().await?;
+    let s = match auth::sign_in(&st.pool, &st.pepper, &body.email, &body.password).await {
+        Ok(s) => s,
+        Err(e @ AppError::BadRequest("invalid_credentials", _)) => {
+            st.guard.failed(ip, Some(account), "sign_in", now);
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
+    st.guard.succeeded(&account);
     let names_locked = s.hk.is_none();
     let cookie = st.sessions.create(s.parent_id, s.household_id, s.hk);
     let mut res = Json(json!({ "names_locked": names_locked })).into_response();
@@ -162,8 +212,22 @@ async fn sign_out(State(st): State<AppState>, headers: HeaderMap) -> Response {
     res
 }
 
-async fn setup_kind(State(st): State<AppState>, Path(token): Path<String>) -> AppResult<Json<serde_json::Value>> {
-    let kind = auth::setup_kind(&st.pool, &token).await?;
+/// A wrong or expired first-login code counts as a failure from its address.
+fn code_failed<T>(st: &AppState, ip: std::net::IpAddr, r: AppResult<T>) -> AppResult<T> {
+    if let Err(AppError::NotFound) = &r {
+        st.guard.failed(ip, None, "setup_code", std::time::Instant::now());
+    }
+    r
+}
+
+// Verifies: DS-MGT-001 (management-api) [FR-SEC-021] (first-login codes limited per address)
+async fn setup_kind(
+    State(st): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Path(token): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    st.guard.check(ip, None, "setup_code", std::time::Instant::now())?;
+    let kind = code_failed(&st, ip, auth::setup_kind(&st.pool, &token).await)?;
     Ok(Json(json!({ "kind": kind })))
 }
 
@@ -175,10 +239,13 @@ struct SetPassword {
 
 async fn complete_setup(
     State(st): State<AppState>,
+    ClientIp(ip): ClientIp,
     Path(token): Path<String>,
     ApiJson(body): ApiJson<SetPassword>,
 ) -> AppResult<StatusCode> {
-    auth::complete_setup(&st.pool, &st.sessions, &token, &body.password).await?;
+    st.guard.check(ip, None, "setup_code", std::time::Instant::now())?;
+    let _turn = st.guard.hashing().await?;
+    code_failed(&st, ip, auth::complete_setup(&st.pool, &st.sessions, &token, &body.password).await)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -443,6 +510,36 @@ mod tests {
         assert_eq!(cookie_value(&h), None);
     }
 
+    fn test_state(secure: bool) -> AppState {
+        AppState {
+            pool: PgPool::connect_lazy("postgres://localhost/none").unwrap(),
+            pepper: Arc::new(Zeroizing::new([0u8; 32])),
+            sip: Arc::new(SipArgs::test(crate::config::SipMode::Lan, false)),
+            ca: None,
+            sessions: Arc::new(SessionStore::default()),
+            secure_cookie: secure,
+            guard: Arc::new(Guard::default()),
+        }
+    }
+
+    // Tests: DS-MGT-001 (management-api) [FR-SEC-021] (every response, API or page, carries the security headers; HSTS only over HTTPS)
+    #[tokio::test]
+    async fn security_headers_on_every_response() {
+        use tower::ServiceExt;
+        for secure in [false, true] {
+            for path in ["/api/health", "/api/nope"] {
+                let req = axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap();
+                let res = router(test_state(secure), None).oneshot(req).await.unwrap();
+                let h = res.headers();
+                assert!(h["content-security-policy"].to_str().unwrap().contains("frame-ancestors 'none'"));
+                assert!(h["permissions-policy"].to_str().unwrap().starts_with("serial=(self)"), "Web Serial stays");
+                assert_eq!(h["x-content-type-options"], "nosniff");
+                assert_eq!(h["referrer-policy"], "no-referrer");
+                assert_eq!(h.contains_key("strict-transport-security"), secure, "{path}");
+            }
+        }
+    }
+
     // Tests: DS-MGT-003 (web-app) [FR-MGT-001] (index.html is never cached stale; hashed assets are)
     #[tokio::test]
     async fn web_app_cache_headers() {
@@ -451,14 +548,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("index.html"), "<!doctype html>").unwrap();
         std::fs::write(dir.join("assets/index-abc123.js"), "1").unwrap();
-        let state = AppState {
-            pool: PgPool::connect_lazy("postgres://localhost/none").unwrap(),
-            pepper: Arc::new(Zeroizing::new([0u8; 32])),
-            sip: Arc::new(SipArgs::test(crate::config::SipMode::Lan, false)),
-            ca: None,
-            sessions: Arc::new(SessionStore::default()),
-            secure_cookie: false,
-        };
+        let state = test_state(false);
         let app = router(state, Some(&dir));
         let get = |path: &'static str| {
             let app = app.clone();

@@ -1,7 +1,7 @@
 # ADR-015: v1 Web App on the LAN over HTTPS, Behind Caddy
 
 ## Status
-Accepted (2026-11-14). Narrows [FR-SEC-006](../Requirements/domain/security-and-privacy.md#2-exposure) with two listed exceptions.
+Accepted (2026-11-14). Narrows [FR-SEC-006](../Requirements/domain/security-and-privacy.md#2-exposure) with two listed exceptions. An internet‑facing server's web app follows [ADR-016](ADR-016-public-web-app.md) instead (2026‑12‑23).
 
 ## Context
 v1 of the parent web app runs on the home LAN, not the internet. Plain HTTP was the first choice, but browsers allow Web Serial only in a secure context (HTTPS, or `localhost`), so browser phone setup ([ADR-013](ADR-013-phone-setup-from-browser.md), [FR-PHN-019](../Requirements/domain/phone-device.md#7-setup)) would fail from a LAN address. `Secure` session cookies also need HTTPS. A certificate every parent device trusts with no setup has to come from a public CA, for a public name.

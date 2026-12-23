@@ -7,6 +7,7 @@ mod auth;
 mod config;
 mod crypto;
 mod error;
+mod guard;
 mod http;
 mod links;
 mod monitor;
@@ -217,6 +218,8 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()))
         .with_writer(std::io::stderr)
+        // Plain text in container logs: fail2ban reads `auth failed ip=...` lines (guard.rs).
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .init();
 
     match Cli::parse().command {
@@ -246,10 +249,14 @@ async fn main() -> anyhow::Result<()> {
                 sip: Arc::new(sip),
                 sessions: Default::default(),
                 secure_cookie: site.public_url.starts_with("https://"),
+                guard: Default::default(),
             };
             let listener = tokio::net::TcpListener::bind(serve.listen).await?;
             tracing::info!(listen = %serve.listen, "serving");
-            axum::serve(listener, http::router(state, serve.static_dir.as_deref()))
+            // The peer address feeds guard.rs's limits (X-Forwarded-For only from a loopback proxy).
+            let app = http::router(state, serve.static_dir.as_deref())
+                .into_make_service_with_connect_info::<std::net::SocketAddr>();
+            axum::serve(listener, app)
                 .with_graceful_shutdown(async {
                     let _ = tokio::signal::ctrl_c().await;
                 })

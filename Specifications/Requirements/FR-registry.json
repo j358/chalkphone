@@ -1411,5 +1411,18 @@
     ],
     "tests": [],
     "status": "implemented"
+  },
+  "FR-SEC-021": {
+    "title": "Internet-facing web app: sign-in and setup-code guessing limited per address and per account",
+    "label": "auth-limits",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-MGT-001"
+    ],
+    "tests": [],
+    "status": "implemented"
   }
 }
