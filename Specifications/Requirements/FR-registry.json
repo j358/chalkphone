@@ -1410,7 +1410,7 @@
       "DS-OPS-001"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-SEC-021": {
     "title": "Internet-facing web app: sign-in and setup-code guessing limited per address and per account",

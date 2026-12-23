@@ -55,14 +55,14 @@ Call states: `IDLE`, `RINGING` (incoming), `CALLING` (outgoing, far end not ring
 
 ## 4. Internet-facing changes
 
-For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-facing-mutual-tls.md)). Item 1 is built (setup key `sip_tls`; the server certificate isn't checked yet, a test-build option `CHALKPHONE_SIP_TLS_INSECURE`); the rest is not built yet:
+For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-facing-mutual-tls.md)). **Built and tested on the bench against an internet‑mode test server (2026‑12‑23)**: items 1–6, below.
 
 1. **SIP over TLS over TCP** with `esp-tls`/mbedTLS: frame messages by `Content-Length`, reconnect with backoff and re‑register after every reconnect, `transport=tls` in `Via` and `Contact`.
-2. **Client certificate** (ECDSA P‑256) and key from NVS ([FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure)). Verify the server against the ChalkPhone root (`SET ca`) and check the hostname ([tls-and-srtp §3](../backend/tls-and-srtp.md#3-pki)); the key and certificate come from `CSR` and `SET cert` at setup ([device-setup](device-setup.md)).
-3. **SNTP before the first TLS connection**, because certificate checks need the date.
-4. **CRLF keepalive** every ~30 s (RFC 5626) to hold the home router's NAT mapping and the connection.
+2. **Client certificate** (ECDSA P‑256) and key from NVS ([FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure)), presented when stored (`identity.c`). With a stored ChalkPhone root (`SET ca`) the server must chain to it and its certificate must name `sip_host`, resolved by DNS each connect, or an IP matching an IP SAN ([tls-and-srtp §3](../backend/tls-and-srtp.md#3-pki)). Without a root: public CAs, or on a test build (`CHALKPHONE_SIP_TLS_INSECURE`) no check. The key and certificate come from `CSR` and `SET cert` at setup ([device-setup](device-setup.md)).
+3. **SNTP before the first TLS connection**, because certificate checks need the date (`MBEDTLS_HAVE_TIME_DATE`). The server is `menuconfig`'s `CHALKPHONE_SNTP_SERVER` (`pool.ntp.org`); a phone with a root waits for the time before it connects, and retries with backoff.
+4. **CRLF keepalive** after 30 s without sending (RFC 5626) to hold the home router's NAT mapping. Asterisk doesn't answer it with a CRLF, so it isn't a liveness check: a dead connection shows as a failed write or an unanswered REGISTER refresh, and either drops it and re‑registers on a new one. **A dropped connection ends any call** locally: the dialog's messages went down that connection and can't follow it to a new one (bench `DROP`).
 5. **Settings in NVS:** server hostname, port, account, password, certificate ([FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity)).
-6. **SRTP (SDES)**, AES_CM_128_HMAC_SHA1_80, on the S3's AES/SHA hardware ([FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls)).
+6. **SRTP (SDES)**, AES_CM_128_HMAC_SHA1_80, on the S3's AES/SHA hardware through mbedTLS (`srtp.c`, RFC 3711 with a 64‑packet replay window) ([FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls)). Required when the phone has TLS and a certificate (an internet‑mode server): it offers only `RTP/SAVP` with `a=crypto:1`, refuses an offer or answer without SRTP (488 / BYE), and makes a fresh key for every call. Otherwise it still accepts an SRTP offer. A packet that fails its tag or replays is dropped before decoding. No RTCP.
 7. **Memory:** enabling PSRAM breaks keypad layout 1 (its pins 35–37 are the PSRAM bus; [board §3](../../Architecture/hardware/board.md#3-keypad-wiring)), so TLS has to fit in internal RAM or those phones get rewired. **Measured 2026‑11‑21** with the TLS spike (`spike.c`, menuconfig → ChalkPhone → Spikes) on phone 1, PSRAM off, mbedTLS defaults (16 KB in, 4 KB out record buffers, no dynamic buffers), TLS 1.2 ECDHE‑ECDSA P‑256 to a test server's 5061, server not verified, no client certificate:
 
    | Internal RAM | Free | Lowest since boot | Largest block |
@@ -76,6 +76,10 @@ For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-faci
 
    **The real UA over TLS (phone 1, after the spike):** registered and idle, 48.4 KB free (lowest since boot 38.7 KB). During bench calls the lowest point dipped to about 25 KB, briefly, at call ends; free memory returned to about 48 KB afterwards (no leak). The same calls over UDP bottomed out at 56.9 KB. Client certificates and SRTP will add to this, so dynamic buffers come before mutual TLS.
 
+   **Mutual TLS and SRTP (phone 3, PSRAM off, 2026‑12‑22/23):** with mbedTLS defaults, mutual TLS idle left 32.4 KB free (lowest 25.9 KB, largest block 21.5 KB). With `CONFIG_MBEDTLS_DYNAMIC_BUFFER` (plus freeing the config data and CA after the handshake, `sdkconfig.defaults`): idle 55.2 KB (lowest 44.9 KB, largest block 31.7 KB); in an SRTP call 52.3 KB (lowest 44.6 KB).
+
 ## 5. Tests
 
-None automated yet. `sip_msg.c` (header and parameter parsing) and `digest.c` are pure functions and the first candidates for host‑side unit tests. Interop is checked by hand against Asterisk and Linphone.
+**Internet mode, bench (2026‑12‑23, phone 3 against the internet‑mode test server):** `Tools/srtp_echo_peer.py` registers as the second phone over mutual TLS, answers or places SRTP calls and echoes the audio; Asterisk decrypts and re‑encrypts each leg. Phone → peer: 466 SRTP packets, none refused, and the phone's 1 kHz bursts heard in the peer's decrypted audio. Round trip (`TONE n rx`): every burst back in the phone's decrypted audio, 145–195 ms, −6.2 dBFS, purity 38 dB, none refused. Both directions of call setup. `DROP` mid‑call: the call ended, the phone re‑registered in 6 s. The key derivation of the peer's SRTP matches RFC 3711 B.3.
+
+Otherwise none automated yet. `sip_msg.c` (header and parameter parsing) and `digest.c` are pure functions and the first candidates for host‑side unit tests. Interop is checked by hand against Asterisk and Linphone.

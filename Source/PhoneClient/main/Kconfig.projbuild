@@ -31,8 +31,16 @@ menu "ChalkPhone"
         select ESP_TLS_INSECURE
         select ESP_TLS_SKIP_SERVER_CERT_VERIFY
         help
-            For a test server with a self-signed certificate. Without it, the server's certificate is
-            checked against the bundle of public CAs, until the phone checks it against the ChalkPhone root (SET ca).
+            For a test server with a self-signed certificate, on a phone with no ChalkPhone root. A phone given
+            the root during setup (SET ca) always checks the server against it, with or without this. Without
+            either, the server's certificate is checked against the bundle of public CAs.
+
+    config CHALKPHONE_SNTP_SERVER
+        string "Time server (for checking certificates over TLS)"
+        default "pool.ntp.org"
+        help
+            A phone that checks the server's certificate needs the date, and has no clock that survives
+            power-off, so it asks this NTP server once Wi-Fi is up. Its TLS connection waits until then.
 
     config CHALKPHONE_SIP_TRACE
         bool "Log every SIP message"

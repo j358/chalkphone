@@ -14,6 +14,7 @@
 #include "g722.h"
 #include "jitter.h"
 #include "rate_convert.h"
+#include "srtp.h"
 #include "usb_audio.h"
 
 static const char *TAG = "audio";
@@ -245,6 +246,7 @@ static const char *codec_name(int pt)
 
 static struct {
     volatile int request;               // bursts asked for by audio_test_tone (any task)
+    volatile bool rx;                   // listen to the received audio, not the mic
     int bursts_left, burst_no;
     int inject_left;                    // tone samples still to send
     float ph;
@@ -257,8 +259,9 @@ static struct {
     int n;
 } s_tt;
 
-void audio_test_tone(int bursts)
+void audio_test_tone(int bursts, bool rx)
 {
+    s_tt.rx = rx;
     s_tt.request = bursts < 1 ? 1 : bursts > 20 ? 20 : bursts;
 }
 
@@ -345,7 +348,7 @@ static bool tt_inject(int16_t *mic)
         s_tt.bursts_left--;
         s_tt.burst_no++;
         s_tt.inject_left = TT_MS(TT_BURST_MS);
-        s_tt.start = s_tt.at - USB_AUDIO_FRAME;    // this frame, which tt_listen has just counted
+        s_tt.start = s_tt.rx ? s_tt.at : s_tt.at - USB_AUDIO_FRAME;    // this frame (the mic's: already counted)
         s_tt.next_at = s_tt.at + TT_MS(TT_GAP_MS);
         s_tt.listening = true;
         s_tt.heard = false;
@@ -394,7 +397,8 @@ static void audio_task(void *arg)
     int64_t ring_t = 0, stats_at = 0;
     char key = 0;
     int key_left = 0;                           // samples of key tone still to play
-    uint32_t tx_pkts = 0, rx_pkts = 0, mic_fail = 0;
+    uint32_t tx_pkts = 0, rx_pkts = 0, mic_fail = 0, srtp_bad = 0;
+    static srtp_ctx_t srtp_tx, srtp_rx;     // per call, when the call is SRTP
     int64_t dsp_worst_us = 0;
     // Per call: G.722 runs at 16 kHz (48k / 3) with RTP timestamps still at 8 kHz; G.711 at 8 kHz (48k / 6).
     bool wide = false;
@@ -405,7 +409,15 @@ static void audio_task(void *arg)
         while (xQueueReceive(s_cmdq, &cmd, 0)) {
             if (cmd.mode == MODE_CALL) {
                 bool fresh = mode != MODE_CALL;
+                bool rekey = cmd.media.srtp && (fresh || !media.srtp ||
+                                                memcmp(cmd.media.tx_key, media.tx_key, SRTP_KEY_LEN) ||
+                                                memcmp(cmd.media.rx_key, media.rx_key, SRTP_KEY_LEN));
                 media = cmd.media;
+                if (rekey) {
+                    srtp_init(&srtp_tx, media.tx_key);
+                    srtp_init(&srtp_rx, media.rx_key);
+                    srtp_bad = 0;
+                }
                 peer.sin_port = htons(media.port);
                 inet_aton(media.ip, &peer.sin_addr);
                 if (fresh) {
@@ -429,14 +441,21 @@ static void audio_task(void *arg)
                     stats_at = esp_timer_get_time();
                     s_rx_at_ms = esp_timer_get_time() / 1000;
                 }
-                ESP_LOGI(TAG, "Call audio %s: RTP %s:%d <-> local %d, %s", fresh ? "started" : "updated", media.ip,
-                         media.port, s_rtp_port, codec_name(media.pt));
+                ESP_LOGI(TAG, "Call audio %s: %s %s:%d <-> local %d, %s", fresh ? "started" : "updated",
+                         media.srtp ? "SRTP" : "RTP", media.ip, media.port, s_rtp_port, codec_name(media.pt));
             } else if (cmd.mode == MODE_RING || cmd.mode == MODE_RINGBACK || cmd.mode == MODE_BUSY ||
                        cmd.mode == MODE_ENDED) {
                 ring_t = 0;
             } else if (mode == MODE_CALL) {
-                ESP_LOGI(TAG, "Call audio stopped (tx %lu, rx %lu, late %lu, resyncs %lu)", (unsigned long)tx_pkts,
-                         (unsigned long)rx_pkts, (unsigned long)jb.late, (unsigned long)jb.resyncs);
+                ESP_LOGI(TAG, "Call audio stopped (tx %lu, rx %lu, late %lu, resyncs %lu, %s %lu)",
+                         (unsigned long)tx_pkts, (unsigned long)rx_pkts, (unsigned long)jb.late,
+                         (unsigned long)jb.resyncs, media.srtp ? "SRTP, refused" : "clear RTP",
+                         (unsigned long)srtp_bad);
+                if (media.srtp) {
+                    srtp_free(&srtp_tx);
+                    srtp_free(&srtp_rx);
+                    media.srtp = false;
+                }
             }
             mode = cmd.mode;
         }
@@ -466,6 +485,11 @@ static void audio_task(void *arg)
         // Drain RTP (discarded unless in a call, so stale packets never pile up).
         int n;
         while ((n = recv(s_sock, pkt, sizeof(pkt), MSG_DONTWAIT)) > 0) {
+            if (mode == MODE_CALL && media.srtp && n >= RTP_HDR && (pkt[0] >> 6) == 2 &&
+                (n = srtp_unprotect(&srtp_rx, pkt, n)) < 0) {
+                srtp_bad++;
+                continue;           // forged, damaged or replayed: never decoded (FR-SEC-010)
+            }
             if (mode == MODE_CALL && n >= RTP_HDR && (pkt[0] >> 6) == 2) {
                 s_rx_at_ms = esp_timer_get_time() / 1000;   // any RTP, comfort noise too: the far end is alive
             }
@@ -509,7 +533,9 @@ static void audio_task(void *arg)
                 mic_fail++;
             }
             int64_t t0 = esp_timer_get_time();
-            tt_listen(mic);                         // bench tone test: hear the real mic first
+            if (!s_tt.rx) {
+                tt_listen(mic);                     // bench tone test: hear the real mic first
+            }
             bool tone = tt_inject(mic);             // ... then send the tone instead of it
             rc_decimate(&tx_rc, mic, USB_AUDIO_FRAME, pcm);
             hpf_run(&tx_hpf, pcm, frame);
@@ -533,7 +559,13 @@ static void audio_task(void *arg)
             } else {
                 g711_encode(media.pt, pcm, pkt + RTP_HDR, frame);
             }
-            sendto(s_sock, pkt, RTP_HDR + PAYLOAD, 0, (struct sockaddr *)&peer, sizeof(peer));
+            int out = RTP_HDR + PAYLOAD;
+            if (media.srtp) {
+                out = srtp_protect(&srtp_tx, pkt, out);
+            }
+            if (out > 0) {
+                sendto(s_sock, pkt, out, 0, (struct sockaddr *)&peer, sizeof(peer));
+            }
             first_tx = false;
             tx_pkts++;
             seq++;
@@ -541,6 +573,9 @@ static void audio_task(void *arg)
 
             jb_get(&jb, pcm, frame);
             rc_interpolate(&rx_rc, pcm, frame, spk);
+            if (s_tt.rx) {
+                tt_listen(spk);                     // bench tone test, echo: hear what came back
+            }
 
             int64_t now = esp_timer_get_time();
             if (now - t0 > dsp_worst_us) {

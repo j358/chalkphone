@@ -17,6 +17,8 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     SIP_OFFLINE,        // no network
@@ -37,6 +39,10 @@ typedef struct {
     char ip[16];        // remote RTP address and port, from the caller's SDP
     int port;
     int pt;             // RTP payload type: 9 G.722, 0 PCMU, 8 PCMA
+    bool srtp;          // SDES SRTP (RTP/SAVP, AES_CM_128_HMAC_SHA1_80)
+    int crypto_tag;     // the a=crypto tag we answer with
+    uint8_t rx_key[30]; // the far end's master key and salt: what we receive
+    uint8_t tx_key[30]; // ours, per call: what we send
 } sip_media_t;
 
 typedef struct {
@@ -59,6 +65,11 @@ typedef struct {
     const char *password;
     int expires;            // requested registration lifetime, seconds
     bool tls;               // SIP over TLS (one connection to the server) instead of UDP
+    /* TLS, all DER (NULL/0 when not set). With ca, the server's certificate must chain to it and name server;
+     * with cert and key, the phone presents its own (mutual TLS). */
+    const uint8_t *ca, *cert, *key;
+    size_t ca_len, cert_len, key_len;
+    bool srtp;              // require SRTP: offer only RTP/SAVP, refuse offers and answers without it
     sip_state_cb_t on_state; // callbacks run on the SIP task
     sip_call_cb_t on_call;
 } sip_config_t;
@@ -73,5 +84,6 @@ void sip_network_down(void);
 void sip_answer(void);
 void sip_hangup(void);
 void sip_dial(const char *ext);
+void sip_test_drop(void);        // bench: close the TLS connection, as if it had failed
 
 const char *sip_state_name(sip_state_t s);
