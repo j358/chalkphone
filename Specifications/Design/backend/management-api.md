@@ -1,6 +1,6 @@
 # Management API (DS-MGT-001)
 
-> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-026](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020](../../Requirements/domain/security-and-privacy.md)
+> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-026](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020, FR-SEC-021](../../Requirements/domain/security-and-privacy.md)
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md), [ADR-011 One network per server](../../Decisions/ADR-011-one-network-per-server.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-014 Admin‑managed households](../../Decisions/ADR-014-admin-managed-households.md)
 >
@@ -92,7 +92,22 @@ Errors: JSON `{ "error": "<code>", "message": "<text>" }`. So far: 400 `invalid_
 - **Removing a household** runs one transaction: delete its accounts (cascading as in [data-model §2](../database/data-model.md#2-app-schema-app-s3s4)) and their realtime rows, its parents, names, invites and tokens, then the household row. Numbers stay reserved.
 - **Audit:** each admin action logs admin, action, household id and time; never an email or a name.
 
-## 5. Build gotchas
+## 5. Internet exposure
+
+[FR-SEC-021](../../Requirements/domain/security-and-privacy.md#2-exposure), [ADR-016](../../Decisions/ADR-016-public-web-app.md). The parents' app may be served to the internet on 443, behind Caddy on the same host. The service listens on loopback only; Caddy terminates TLS and forwards. What the service does itself (`guard.rs`, `http.rs`):
+
+| Protection | Detail |
+|---|---|
+| Client address | The last `X-Forwarded-For` entry when the peer is loopback (Caddy), else the peer. A direct client can't choose its address; an IPv6 client counts by its /64 |
+| Limits | Sign‑in and first‑login codes: 10 failures per address in 15 min, then 429 with `Retry-After` until the window ends. Sign‑in also 10 failures per account (by the email's lookup hash) in 15 min from anywhere; the right password resets the account's count. Counts live in the process, so a restart clears them |
+| Password checks | argon2 (about 19 MB each) runs 2 at a time; others wait up to 10 s, then 503 |
+| Log for fail2ban | One plain line per event, target `auth`: `auth failed ip=<addr> what=<sign_in\|setup_code>` and `auth throttled ip=<addr> what=…`. Never the email ([ADR-012](../../Decisions/ADR-012-minimal-account-data.md)). The line format is an interface: deployment's fail2ban filter matches it |
+| Headers on every response | `Content-Security-Policy` (only this origin; fonts and images may be `data:`; `frame-ancestors 'none'`), `Permissions-Policy` (`serial=(self)` for phone setup, every other device permission off), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`; `Strict-Transport-Security` when `PUBLIC_URL` is https |
+| Cookie | `HttpOnly; SameSite=Strict`, `Secure` when `PUBLIC_URL` is https ([§1](#1-shape)) |
+
+Share links and everything else need a signed‑in parent. Setup codes and share‑link tokens travel in URL paths, so Caddy keeps no access log.
+
+## 6. Build gotchas
 
 - Asterisk's migrations use Postgres ENUM types (e.g. `yesno_values`, `pjsip_auth_type_values_v2`). The service writes those columns as SQL literals (`'md5'`, `'yes'`), which Postgres coerces, so no ENUM type name appears in our code.
 - App tables live in the `app` schema; sqlx's `_sqlx_migrations` table is separate from Asterisk's `alembic_version`.
