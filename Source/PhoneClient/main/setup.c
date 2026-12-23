@@ -16,6 +16,7 @@
 #include "mbedtls/base64.h"
 #include "identity.h"
 #include "keypad.h"
+#include "wifi.h"
 #include "setup.h"
 
 #define NVS_NAMESPACE   "kidphone"      // pinned (ADR-010), shared with the redial number
@@ -66,6 +67,7 @@ typedef struct {
 
 static staged_der_t s_cert, s_ca;
 static setup_bench_fn_t s_bench;
+static bool (*s_in_call)(void);
 static volatile bool s_open;            // a session is open: the log is paused
 static vprintf_like_t s_log_vprintf;
 
@@ -343,6 +345,36 @@ static void cmd_show(phone_settings_t *staged)
     reply("OK");
 }
 
+/* SCAN: "AP <rssi> <open|wep|psk|enterprise> <ssid, percent-encoded>" per network, strongest first, then
+ * "OK <listed> <hidden>". */
+static void cmd_scan(void)
+{
+    static const char *const SEC[] = { "open", "wep", "psk", "enterprise" };
+    static wifi_seen_t seen[20];
+    if (s_in_call && s_in_call()) {
+        reply("ERR scan: in a call");
+        return;
+    }
+    int hidden = 0;
+    const char *why = NULL;
+    int n = wifi_scan(seen, sizeof(seen) / sizeof(seen[0]), &hidden, &why);
+    if (n < 0) {
+        reply("ERR scan: %s", why);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        char enc[3 * 32 + 4];
+        percent_encode(seen[i].ssid, enc, sizeof(enc));
+        reply("AP %d %s %s", seen[i].rssi, SEC[seen[i].security], enc);
+    }
+    reply("OK %d %d", n, hidden);
+}
+
+void setup_call_check(bool (*in_call)(void))
+{
+    s_in_call = in_call;
+}
+
 static void restart_after_reply(void)
 {
     uart_wait_tx_done(CONSOLE_UART, pdMS_TO_TICKS(500));
@@ -402,6 +434,8 @@ static void handle(char *line, phone_settings_t *staged)
             reply("OK");
             restart_after_reply();
         }
+    } else if (strcasecmp(line, "SCAN") == 0) {
+        cmd_scan();
     } else if (strcasecmp(line, "CSR") == 0) {
         static char b64[1024];
         // CSR [p256|p384]: the curve of the phone's key (a different one replaces it), P-256 by default

@@ -31,6 +31,9 @@ typedef struct {
     int keypad;             // keypad wiring layout (keypad.h); 0 by default
 } phone_settings_t;
 
+/* SCAN refuses while this says a call is on (scanning pauses Wi-Fi traffic). */
+void setup_call_check(bool (*in_call)(void));
+
 /* Read the stored settings. True when every required one is there. */
 bool settings_load(phone_settings_t *s);
 
