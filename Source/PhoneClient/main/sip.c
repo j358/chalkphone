@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <time.h>
 #include "esp_tls.h"
+#include "esp_heap_caps.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/base64.h"
 #if !CONFIG_CHALKPHONE_SIP_TLS_INSECURE
@@ -1224,7 +1225,14 @@ static bool tls_connect(void)
     if (!tls) {
         return false;
     }
-    if (esp_tls_conn_new_sync(s_cfg.server, strlen(s_cfg.server), s_cfg.server_port, &cfg, tls) != 1) {
+    int64_t t0 = now_ms();
+    heap_caps_monitor_local_minimum_free_size_start();      // the handshake's low point, for the log
+    int ok = esp_tls_conn_new_sync(s_cfg.server, strlen(s_cfg.server), s_cfg.server_port, &cfg, tls);
+    size_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    heap_caps_monitor_local_minimum_free_size_stop();
+    ESP_LOGI(TAG, "TLS connect and handshake: %d ms, internal RAM lowest during it %u bytes", (int)(now_ms() - t0),
+             (unsigned)low);
+    if (ok != 1) {
         esp_tls_error_handle_t e = NULL;
         int code = 0, flags = 0;
         esp_tls_get_error_handle(tls, &e);
