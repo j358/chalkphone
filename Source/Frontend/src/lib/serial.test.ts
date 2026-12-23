@@ -88,6 +88,15 @@ describe('SetupSession', () => {
     expect(sent).toEqual(['CSR', 'SET cert MIIBcert+/=', 'SET ca MIIBroot'])
   })
 
+  it('CSR p384 asks for the curve; SHOW reports the key type', async () => {
+    const { s, sent } = phone((cmd) =>
+      cmd === 'CSR p384' ? ['CSR MIIBp384=='] : cmd === 'SHOW' ? ['key p384', 'OK'] : null,
+    )
+    await expect(s.csr('p384')).resolves.toBe('MIIBp384==')
+    expect(sent).toEqual(['CSR p384'])
+    expect(await s.show()).toMatchObject({ key: 'p384' })
+  })
+
   it('CSR: an old phone without it says so', async () => {
     const { s } = phone(() => ['ERR unknown command'])
     await expect(s.csr()).rejects.toThrow(/Certificate: the phone says: unknown command/)

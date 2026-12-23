@@ -9,7 +9,7 @@ import { Notice, NumberTag, Spinner } from '@/components/ui/misc'
 import { Panel, PanelBody } from '@/components/ui/panel'
 import { api, ApiError, errorText } from '@/lib/api'
 import { useNames } from '@/lib/names'
-import { formFrom, hasLogin, planSetup, type SetupForm } from '@/lib/phoneSetup'
+import { csrCurve, formFrom, hasLogin, planSetup, type SetupForm } from '@/lib/phoneSetup'
 import { connectSerial, serialSupported, SetupError, type SerialLink, type Shown } from '@/lib/serial'
 import { NotFound } from './NotFound'
 
@@ -106,7 +106,7 @@ export function PhoneSetupPage() {
       }
       if (plan.newCertificate) {
         // The key stays on the phone; only its request and the signed certificate cross (FR-SEC-019).
-        const signed = await api.signCertificate(number, await s.csr())
+        const signed = await api.signCertificate(number, await s.csr(csrCurve(shown)))
         await s.setDer('cert', signed.certificate)
         await s.setDer('ca', signed.root_ca)
       }

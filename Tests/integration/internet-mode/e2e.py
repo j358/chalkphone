@@ -100,7 +100,10 @@ def openssl(*args: str, data: bytes | None = None) -> bytes:
 def phone_certificate(api: Api, number: str) -> tuple[str, str]:
     """As the setup page does: a key made 'on the phone', its request signed by the server."""
     key = f"{WORK}/phone-{number}.key"
-    openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", key)
+    # P-384, or P-256 with PKI_CURVE=P-256. The request is signed with openssl's default SHA-256 either way: the
+    # server must keep the key's own curve whatever hash signed the request.
+    curve = os.environ.get("E2E_CURVE", "P-384")
+    openssl("genpkey", "-algorithm", "EC", "-pkeyopt", f"ec_paramgen_curve:{curve}", "-out", key)
     csr = openssl("req", "-new", "-key", key, "-subj", "/CN=asks-for-anything", "-outform", "DER")
     signed = api.ok("POST", f"/api/phones/{number}/certificate", {"csr": base64.b64encode(csr).decode()})
     cert = f"{WORK}/phone-{number}.crt"
@@ -112,6 +115,9 @@ def phone_certificate(api: Api, number: str) -> tuple[str, str]:
     # The subject's spacing differs between OpenSSL versions ("CN = x" or "CN=x").
     check(f"{number}: certificate signed as chalkphone-{number}",
           re.search(rf"\bCN\s*=\s*chalkphone-{number}$", subject) is not None, subject)
+    text = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True).stdout.decode()
+    check(f"{number}: certificate keeps the phone's {curve} key", f"NIST CURVE: {curve}" in text,
+          re.findall(r"NIST CURVE: \S+|Unable to load.*", text))
     check(f"{number}: setup gets the ChalkPhone root to check the server",
           base64.b64decode(signed["root_ca"]) == root_der)
     return cert, key
@@ -397,7 +403,13 @@ def main() -> int:
     ok, why = refused_without(f"{WORK}/other/stranger.crt", f"{WORK}/other/stranger.key", a, pw[a])
     check("a certificate from another CA: nothing answers", ok, why)
 
-    ua_a, ua_b = UA(a, pw[a], *cert[a]), UA(b, pw[b], *cert[b])
+    try:
+        ua_a, ua_b = UA(a, pw[a], *cert[a]), UA(b, pw[b], *cert[b])
+    except (ssl.SSLError, OSError) as e:
+        # A certificate the client can't even load (a broken key) or a handshake that fails: everything after
+        # needs both phones connected, so stop here with a count rather than a traceback.
+        check("phones connect with their certificates", False, f"{type(e).__name__}: {e}")
+        return summary()
     check("server certificate checks out against the ChalkPhone root and its name", True)
     # Tests: DS-SEC-001 (sip-access) [FR-SEC-002] (the certificate is a gate, not an identity: the password still counts)
     wrong = UA(a, "not the password", *cert[a])
@@ -447,6 +459,10 @@ def main() -> int:
 
     ua_a.close()
     ua_b.close()
+    return summary()
+
+
+def summary() -> int:
     print(f"\n{results.count(True)} passed, {results.count(False)} failed")
     return 0 if all(results) else 1
 

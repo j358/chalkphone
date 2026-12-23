@@ -15,6 +15,8 @@ export type Shown = Partial<Record<Exclude<Key, 'wifi_pass' | 'sip_pass'>, strin
   cert_not_after?: string | null
   /** Mutual TLS: whether the phone holds the root it checks the server against; undefined if SHOW didn't say. */
   ca_set?: boolean
+  /** Mutual TLS: the phone's key curve, 'p256' or 'p384', '' with no key; undefined from firmware that has one curve only. */
+  key?: string
 }
 
 export class SetupError extends Error {}
@@ -113,7 +115,8 @@ export class SetupSession {
       // `cert <not-after>` / `ca <not-after>`, or the bare word when unset (device-setup.md §2).
       if ((key as string) === 'cert') shown.cert_not_after = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
       else if ((key as string) === 'ca') shown.ca_set = value !== ''
-      if (!KEYS.includes(key)) continue // cert, ca, or a stray log line
+      else if ((key as string) === 'key') shown.key = value
+      if (!KEYS.includes(key)) continue // cert, ca, key, or a stray log line
       if (key === 'wifi_pass') shown.wifi_pass_set = value === '*'
       else if (key === 'sip_pass') shown.sip_pass_set = value === '*'
       else shown[key] = value
@@ -128,12 +131,12 @@ export class SetupSession {
   }
 
   /**
-   * Mutual TLS (device-setup.md §2): the phone makes a P-256 key pair, keeps the private key, and answers with a
-   * certificate request, base64 DER. Making the key can take a few seconds.
+   * Mutual TLS (device-setup.md §2): the phone makes a key pair (P-384 when asked and its firmware can, else P-256),
+   * keeps the private key, and answers with a certificate request, base64 DER. Making the key can take a few seconds.
    */
-  async csr(ms = 20000): Promise<string> {
+  async csr(curve?: 'p256' | 'p384', ms = 20000): Promise<string> {
     this.lines = []
-    await this.send('CSR')
+    await this.send(curve ? `CSR ${curve}` : 'CSR')
     for (;;) {
       const l = await this.nextLine(ms)
       if (l === null) throw new SetupError('The phone didn’t answer CSR.')
