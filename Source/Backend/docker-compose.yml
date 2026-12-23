@@ -5,6 +5,8 @@
 #   asterisk   host network. SIP_MODE=lan: SIP 5060 udp/tcp (and 5061 tls with SIP_TLS); internet: SIP 5061
 #              mutual TLS only. RTP on RTP_START-RTP_END/udp (default 10000-10099)
 #   web        host network: the management service on LISTEN (profile "web")
+#   wireguard  host network, NET_ADMIN: the contacts' tunnel interface and its key (profile "wireguard",
+#              internet mode only; wireguard.md)
 #
 # Images come from the registry (.github/workflows/images.yml), never built on the server: IMAGE_TAG pins the
 # commit, the same for all three. To build locally instead: docker compose -f docker-compose.yml
@@ -60,6 +62,10 @@ services:
       # lan mode: yes adds SIP over TLS on 5061, self-signed (a phone TLS test); mutual: client certificates
       # required, files from ./tls (scripts/pki.sh asterisk). Internet mode is always mutual. See .env.example.
       SIP_TLS: ${SIP_TLS:-no}
+      # Contacts' apps over WireGuard (internet mode): SIP over TCP on the tunnel address. See .env.example.
+      WG_SUBNET: ${WG_SUBNET:-}
+      WG_SIP_PORT: ${WG_SIP_PORT:-5060}
+      WG_IFACE: ${WG_IFACE:-wg0}
     volumes:
       - ./Asterisk/conf:/etc/asterisk-src:ro
       - asterisk-data:/var/lib/asterisk
@@ -68,6 +74,9 @@ services:
     depends_on:
       dbmigrate:
         condition: service_completed_successfully
+      wireguard:
+        condition: service_healthy
+        required: false
 
   # Opt in with COMPOSE_PROFILES=web (deployment.md §1).
   # Verifies: DS-SEC-003 (account-data-protection) [FR-SEC-015] (the pepper comes from a file, never .env or the database)
@@ -94,9 +103,37 @@ services:
       ALERT_URL: ${ALERT_URL:-}
       ALERT_TOKEN: ${ALERT_TOKEN:-}
       ALERT_AFTER_SECONDS: ${ALERT_AFTER_SECONDS:-300}
+      # Contacts' apps over WireGuard (internet mode; wireguard.md). WG_DB_PASSWORD lets the wireguard service's
+      # read-only role log in.
+      WG_SUBNET: ${WG_SUBNET:-}
+      WG_ENDPOINT: ${WG_ENDPOINT:-}
+      WG_SIP_PORT: ${WG_SIP_PORT:-5060}
+      WG_DB_PASSWORD: ${WG_DB_PASSWORD:-}
     volumes:
       - ./secrets/email_pepper:/run/secrets/email_pepper:ro
       - ./secrets/phone-ca:/run/secrets/phone-ca:ro
+    depends_on:
+      dbmigrate:
+        condition: service_completed_successfully
+
+  # Opt in with COMPOSE_PROFILES=web,wireguard, internet mode only (wireguard.md). Its volume holds the server's
+  # private key; no other service mounts it.
+  # Verifies: DS-SEC-004 (wireguard) [FR-SEC-023] (the server key on a volume only this service mounts)
+  wireguard:
+    image: ${IMAGE_REPO:-ghcr.io/j358}/chalkphone-wireguard:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    profiles: ["wireguard"]
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    environment:
+      # Required, but checked by the service, not here: compose reads every service's variables even when its
+      # profile is off, so a LAN server without them would fail.
+      WG_SUBNET: ${WG_SUBNET:-}
+      WG_PORT: ${WG_PORT:-}
+      WG_IFACE: ${WG_IFACE:-wg0}
+      WG_DB_PASSWORD: ${WG_DB_PASSWORD:-}
+    volumes:
+      - wireguard-data:/var/lib/wireguard
     depends_on:
       dbmigrate:
         condition: service_completed_successfully
@@ -105,3 +142,4 @@ volumes:
   pgdata:
   asterisk-data:
   asterisk-logs:
+  wireguard-data:
