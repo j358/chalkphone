@@ -234,7 +234,7 @@ async fn main() -> anyhow::Result<()> {
             match &ca {
                 Some(ca) => tracing::info!(expires = %ca.not_after(), "signing phone certificates"),
                 None if sip.phone_tls() => {
-                    tracing::warn!("SIP_MODE=internet but no issuing CA in ISSUING_CA_DIR: phones can't be set up")
+                    tracing::warn!("SIP_MODE=internet but no phone CA in PHONE_CA_DIR: phones can't be set up")
                 }
                 None => {}
             }

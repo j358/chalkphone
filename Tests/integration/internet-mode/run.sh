@@ -57,15 +57,17 @@ dc run --rm --no-deps -T -v "$repo/Source/Backend/scripts:/scripts:ro" -e PKI_RO
     p=/w/pki; s=/scripts/pki.sh
     sh $s root $p/root >/dev/null; sh $s issuing $p/root $p/issuing >/dev/null
     sh $s server $p/issuing $p/server localhost 127.0.0.1 >/dev/null
-    sh $s asterisk $p/root/root.crt $p/issuing $p/server /w/tls >/dev/null
+    sh $s phone-ca /w/secrets/phone-ca $p/root >/dev/null
+    sh $s asterisk $p/issuing $p/server /w/secrets/phone-ca /w/tls >/dev/null
     sh $s root $p/other-root >/dev/null; sh $s issuing $p/other-root $p/other >/dev/null
     sh $s device $p/other /w/other stranger >/dev/null
-    mkdir -p /w/secrets/issuing-ca
-    cp $p/issuing/issuing.crt $p/issuing/issuing.key $p/issuing/root.crt /w/secrets/issuing-ca/
+    # A client certificate under our own root (via the issuing CA), sent with that CA: the old revocation hole.
+    sh $s device $p/issuing /w/rooted rooted >/dev/null
+    cat /w/rooted/rooted.crt $p/issuing/issuing.crt > /w/rooted/chain.crt
     cp $p/root/root.crt /w/root.crt
     openssl rand -hex 32 > /w/secrets/email_pepper
-    chown -R 10001 /w/secrets; chmod 400 /w/secrets/email_pepper /w/secrets/issuing-ca/issuing.key
-    chmod 755 /w/secrets /w/secrets/issuing-ca
+    chown -R 10001 /w/secrets; chmod 400 /w/secrets/email_pepper /w/secrets/phone-ca/phone-ca.key
+    chmod 755 /w/secrets /w/secrets/phone-ca
     rm -rf $p/root $p/other-root' 2>&1 | grep -v "self-signature ok\|^subject=" || true
 
 echo "== stack"

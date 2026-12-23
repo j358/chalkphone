@@ -402,6 +402,9 @@ def main() -> int:
     check("no client certificate: nothing answers", ok, why)
     ok, why = refused_without(f"{WORK}/other/stranger.crt", f"{WORK}/other/stranger.key", a, pw[a])
     check("a certificate from another CA: nothing answers", ok, why)
+    # Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (the root never vouches for a phone: a certificate chained to it through the issuing CA, sent with that CA, is refused)
+    ok, why = refused_without(f"{WORK}/rooted/chain.crt", f"{WORK}/rooted/rooted.key", a, pw[a])
+    check("a certificate under the ChalkPhone root, not the phone CA: nothing answers", ok, why)
 
     try:
         ua_a, ua_b = UA(a, pw[a], *cert[a]), UA(b, pw[b], *cert[b])

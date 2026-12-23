@@ -14,7 +14,6 @@ export type Account = z.infer<typeof Account>
 
 export const SignedCertificate = z.object({
   certificate: z.string(),
-  issuing_ca: z.string(),
   root_ca: z.string(),
   not_after: z.number(),
 })

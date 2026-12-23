@@ -19,7 +19,7 @@ How a phone running the shared firmware image gets its Wi‑Fi, server, account 
   send settings block (incl. Wi-Fi) ───────────────────────────────────►  validate, store in NVS
                                                                           (certificate) make key pair
                            ◄──────────────────────────────────────────── CSR
-  CSR ───────────────────────────────►  issuing CA signs
+  CSR ───────────────────────────────►  phone CA signs
   certificate ◄──────────────────────
   send certificate ────────────────────────────────────────────────────►  store, reboot, connect
 ```
@@ -59,7 +59,7 @@ Because a session starts from the stored settings, a host sends only the keys th
 | `sip_pass` | yes | Up to 63 bytes. Never shown |
 | `wifi_tx_dbm` | no (`menuconfig`, 8) | 2–20: lower is less mic growl, higher reaches further ([handsets §4.1](../../Architecture/hardware/handsets.md#41-wifi-growl-ab13x)) |
 | `keypad` | no (0) | The board's keypad wiring layout, 0–2 ([board §3](../../Architecture/hardware/board.md#3-keypad-wiring)) |
-| `cert` | mutual TLS | Base64 DER, the phone's certificate alone (the server holds the issuing CA). `SET` without a value clears it |
+| `cert` | mutual TLS | Base64 DER, the phone's certificate alone (the server holds the phone CA that signed it). `SET` without a value clears it |
 | `ca` | mutual TLS | Base64 DER, the ChalkPhone root. `SET` without a value clears it |
 
 Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong to the board, not the account; the setup page keeps whatever the phone already has unless the parent changes it.
