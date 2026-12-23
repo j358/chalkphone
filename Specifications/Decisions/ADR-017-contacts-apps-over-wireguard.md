@@ -1,7 +1,7 @@
 # ADR-017: Contacts' Apps Reach an Internet‑Facing Server over WireGuard
 
 ## Status
-Proposed (2026-12-24). Applies to an internet‑facing server ([ADR-007](ADR-007-internet-facing-mutual-tls.md)); a LAN‑only server keeps contacts' apps on the LAN. Adds [FR-SEC-022, FR-SEC-023](../Requirements/domain/security-and-privacy.md#2-exposure); amends FR-SEC-008, FR-SEC-009 and [FR-MGT-006](../Requirements/domain/management.md#2-phones-contacts-and-numbers).
+Accepted (2026-12-24). Applies to an internet‑facing server ([ADR-007](ADR-007-internet-facing-mutual-tls.md)); a LAN‑only server keeps contacts' apps on the LAN. Adds [FR-SEC-022, FR-SEC-023](../Requirements/domain/security-and-privacy.md#2-exposure); amends FR-SEC-008, FR-SEC-009 and [FR-MGT-006](../Requirements/domain/management.md#2-phones-contacts-and-numbers).
 
 ## Context
 On an internet‑facing server, SIP is mutual TLS only: a device without a phone CA certificate fails the handshake. ChalkPhone's phones make a key and get a certificate during setup. Contacts' apps can't: Linphone, the app contacts use, can't load a client certificate on iOS (ADR-007's 2026‑12‑22 amendment), so parents' and grandparents' mobiles have had no route to an internet‑facing server.
