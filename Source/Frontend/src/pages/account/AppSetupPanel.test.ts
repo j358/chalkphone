@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fetchedSince, timeLeft, tunnelUp } from './AppSetupPanel'
+import { fetchedSince, timeLeft, tunnelName, tunnelUp } from './AppSetupPanel'
 
 const status = (s: Partial<Parameters<typeof tunnelUp>[0] & object>) => ({
   address: '10.77.0.2',
@@ -28,5 +28,10 @@ describe('app setup ticks', () => {
     expect(timeLeft(exp, Date.parse('2026-12-24T10:00:00Z'))).toBe('15:00')
     expect(timeLeft(exp, Date.parse('2026-12-24T10:14:51Z'))).toBe('0:09')
     expect(timeLeft(exp, Date.parse('2026-12-24T10:15:00Z'))).toBeNull()
+  })
+  it('names the tunnel as the server names its file, within WireGuard’s 15 characters', () => {
+    expect(tunnelName('5681')).toBe('ChalkPhone-5681')
+    expect(tunnelName('12345')).toBe('Chalk-12345')
+    expect(tunnelName('1234567')).toBe('Chalk-1234567')
   })
 })
