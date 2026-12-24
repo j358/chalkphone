@@ -740,3 +740,33 @@ async fn tunnel_file_downloads_under_its_name() {
     .await;
     assert_eq!(anon.status(), axum::http::StatusCode::UNAUTHORIZED);
 }
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-003] (registered while Asterisk holds an unexpired registration)
+#[tokio::test]
+async fn phones_show_whether_they_are_registered() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let p = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap();
+    let registered = || async {
+        accounts::list(&pool, h, Kind::Phone).await.unwrap().into_iter().find(|a| a.number == p.number).unwrap().registered
+    };
+    assert!(!registered().await);
+    let id = format!("{};@test", p.number);
+    sqlx::query(
+        "INSERT INTO public.ps_contacts (id, uri, expiration_time, endpoint)
+         VALUES ($1, 'sip:x@192.0.2.9', extract(epoch FROM now())::bigint + 300, $2)",
+    )
+    .bind(&id)
+    .bind(&p.number)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(registered().await);
+    sqlx::query("UPDATE public.ps_contacts SET expiration_time = extract(epoch FROM now())::bigint - 1 WHERE id = $1")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!registered().await, "an expired registration doesn't count");
+    sqlx::query("DELETE FROM public.ps_contacts WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
+}

@@ -9,6 +9,8 @@ export const Account = z.object({
   hotline: z.string().nullable(),
   /** When the phone's latest TLS certificate expires (tls-and-srtp.md §3); null until one is signed. */
   cert_not_after: z.string().nullable(),
+  /** The device holds a live registration with the server; a phone that went quiet shows for up to 5 minutes more. */
+  registered: z.boolean().default(false),
 })
 export type Account = z.infer<typeof Account>
 

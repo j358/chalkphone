@@ -35,6 +35,9 @@ pub struct Account {
     pub hotline: Option<String>,
     /// When the phone's latest TLS certificate expires; None until the server has signed one.
     pub cert_not_after: Option<chrono::DateTime<chrono::Utc>>,
+    /// The device holds a live registration with Asterisk (`ps_contacts`). A device that went quiet stays
+    /// registered until its registration runs out: up to 5 minutes for a ChalkPhone.
+    pub registered: bool,
 }
 
 #[derive(Serialize)]
@@ -90,10 +93,14 @@ async fn owned_phone(pool: &PgPool, household: Uuid, number: &str) -> AppResult<
     }
 }
 
+// Verifies: DS-MGT-001 (management-api) [FR-MGT-003] (each account says whether its device is registered now)
 pub async fn list(pool: &PgPool, household: Uuid, kind: Kind) -> AppResult<Vec<Account>> {
     Ok(sqlx::query_as(
-        "SELECT number, kind, enabled, hotline, cert_not_after FROM app.accounts
-          WHERE household_id = $1 AND kind = $2 ORDER BY created_at",
+        "SELECT a.number, a.kind, a.enabled, a.hotline, a.cert_not_after,
+                EXISTS (SELECT 1 FROM public.ps_contacts c
+                         WHERE c.endpoint = a.number AND c.expiration_time > extract(epoch FROM now())::bigint) AS registered
+           FROM app.accounts a
+          WHERE a.household_id = $1 AND a.kind = $2 ORDER BY a.created_at",
     )
     .bind(household)
     .bind(kind.as_str())
@@ -190,7 +197,7 @@ pub async fn add(pool: &PgPool, household: Uuid, kind: Kind, sip: &SipArgs) -> A
         .await?;
     write_realtime(&mut tx, &number, kind, sip, &crypto::sip_password()).await?;
     tx.commit().await?;
-    Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None, cert_not_after: None })
+    Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None, cert_not_after: None, registered: false })
 }
 
 /// Issues a new SIP password, returned once. The previous device's password stops working.
