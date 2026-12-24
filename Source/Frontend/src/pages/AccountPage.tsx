@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
 import { PageTitle } from '@/components/AppShell'
-import { Notice, NumberTag, Spinner } from '@/components/ui/misc'
+import { Notice, NumberTag, PhoneStatus, Spinner } from '@/components/ui/misc'
 import { api, errorText } from '@/lib/api'
 import { NameEditor } from '@/components/NameEditor'
 import { useNames } from '@/lib/names'
@@ -23,7 +23,11 @@ export function AccountPage({ kind }: { kind: Kind }) {
   const w = words[kind]
   const { name } = useNames()
   // There is no single-account call; the list is small and usually cached already.
-  const list = useQuery({ queryKey: ['accounts', kind], queryFn: () => api.accounts(kind) })
+  const list = useQuery({
+    queryKey: ['accounts', kind],
+    queryFn: () => api.accounts(kind),
+    refetchInterval: kind === 'phone' ? 5000 : false,
+  })
   const grants = useQuery({ queryKey: ['grants', number], queryFn: () => api.grants(number) })
 
   if (list.isPending) return <Spinner />
@@ -45,6 +49,11 @@ export function AccountPage({ kind }: { kind: Kind }) {
         title={<span className="break-words">{name(number) ?? w.One}</span>}
         aside={<NumberTag number={number} boxed className="text-2xl" />}
       />
+      {kind === 'phone' && (
+        <div className="-mt-3 mb-2">
+          <PhoneStatus registered={account.registered} enabled={account.enabled} />
+        </div>
+      )}
       <NameEditor number={number} className="-mt-3 mb-4" />
       <div className="grid gap-5 md:grid-cols-2 md:items-start">
         <div className="flex flex-col gap-5">

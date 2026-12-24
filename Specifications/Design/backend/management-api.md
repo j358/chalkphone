@@ -48,7 +48,7 @@ Accounts are addressed by number.
 | POST | `/api/first-login/{token}` | Set the password. First login creates the household key; a reset replaces it and clears the household's names |
 | GET/POST | `/api/parents` | List parents; make an invite (the browser adds the secret to the link's fragment) |
 | POST | `/api/invites/{token}` | Accept an invite with the fragment secret and a password |
-| GET/POST | `/api/phones` | List, add phones. The list includes each phone's registration status, read from ARI `GET /endpoints/PJSIP/{number}` (`online`/`offline`) |
+| GET/POST | `/api/phones` | List, add phones. Each account in a list carries `registered`: an unexpired registration in `ps_contacts`, as the registration alert reads it. A phone that goes quiet stays registered until its registration runs out, up to 5 minutes; ARI's endpoint state (qualify every 30 s) would be quicker, and can replace it once the service uses ARI for "call now" |
 | GET/POST | `/api/contacts` | List, add contacts |
 | PATCH/DELETE | `/api/accounts/{number}` | Set hotline, remove |
 | PUT | `/api/accounts/{number}/enabled` | Turn off or on: `{"enabled": false}` ([tls-and-srtp §5](tls-and-srtp.md#5-disabling-an-account)) |
