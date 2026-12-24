@@ -16,3 +16,6 @@ services:
       context: ..
       dockerfile: Backend/Api/Dockerfile
       target: web
+  wireguard:
+    build:
+      context: ./WireGuard

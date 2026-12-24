@@ -165,7 +165,7 @@
       "FR-SEC-022",
       "FR-SEC-023"
     ],
-    "status": "specified"
+    "status": "partial"
   },
   "DS-MGT-001": {
     "title": "Management API (Rust)",

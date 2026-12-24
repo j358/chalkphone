@@ -61,14 +61,14 @@ Accounts are addressed by number.
 | GET | `/api/phones/{number}/speed-dials` | List a phone's speed dials |
 | POST | `/api/phones/{number}/certificate` | Internet‑facing servers: sign the phone's certificate request |
 | POST | `/api/contacts/{number}/tunnel` | Internet‑facing servers: make the contact's WireGuard key pair, replacing any earlier one; returns the config once (`no-store`), and keeps only the public key ([wireguard.md §3](wireguard.md#3-keys)) |
-| GET | `/api/contacts/{number}/tunnel` | Whether the contact has a tunnel, and its latest handshake |
+| GET | `/api/contacts/{number}/tunnel` | The setup page's ticks: the tunnel's address, when it was made and its latest handshake; when Linphone last fetched its settings; whether the contact is registered |
 | POST | `/api/contacts/{number}/provisioning` | Make Linphone's one‑time settings link, valid 15 minutes; returns the URL for the QR code ([wireguard.md §5](wireguard.md#5-linphones-settings-link)) |
 | GET | `/p/{token}` | No session: Linphone fetches its settings once; issues a fresh SIP password. 410 when used or expired |
 | POST | `/api/share-links` | Offer an account and its side (`can_call`, `can_receive`; at least one). Returns the code, shown once, and when it expires (7 days) |
 | GET | `/api/share-links/{token}` | What a link offers: number and directions only. Another household sees it while it's unused and unexpired; the household that accepted it can reopen it at any time ([FR-MGT-018](../../Requirements/domain/management.md#5-links-between-households)); anyone else gets 404. The offering household gets 409 `own_household` |
 | POST | `/api/share-links/{token}/accept` | Link to one of my accounts and set my side, in one transaction with the offered side, and optionally name the offered account (the name from the link's fragment, kept or edited). Once only; 409 `already_linked` if the pair is already linked |
 | GET/DELETE | `/api/links`, `/api/links/{id}` | My links, each from my side, with whether calls connect each way; remove a link (either household) |
-| GET | `/api/sip-server` | Where phones reach Asterisk, for phone setup: `host` (`SIP_HOST`, else `PUBLIC_URL`'s host; null if neither) and `port` (`SIP_PORT`, default 5060) |
+| GET | `/api/sip-server` | Where phones reach Asterisk, for phone setup: `host` (`SIP_HOST`, else `PUBLIC_URL`'s host; null if neither) and `port` (`SIP_PORT`, default 5060); `tls` for internet mode; `tunnel` when contacts' apps reach the server through WireGuard |
 | GET | `/api/names` | My household's names by number, decrypted with the session's key (`no-store`); `locked: true` and none when the session has no key |
 | PUT/DELETE | `/api/names/{number}` | Set or clear my household's name for any account I can see (my own, or linked to one of mine). 1–40 characters, trimmed, no control characters; 409 `names_locked` without the key |
 
