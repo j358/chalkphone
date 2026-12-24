@@ -114,9 +114,12 @@ export function AppSetupPanel({ number }: { number: string }) {
       method="post"
       action={`/api/contacts/${encodeURIComponent(number)}/tunnel/conf`}
       onSubmit={() => {
-        setTunnel(null)
-        setDownloaded(true)
-        setConfirming(null)
+        // After the browser has sent the form: a form taken off the page while it is submitted isn't sent at all.
+        setTimeout(() => {
+          setTunnel(null)
+          setDownloaded(true)
+          setConfirming(null)
+        }, 0)
         setTimeout(() => void qc.invalidateQueries({ queryKey: ['tunnel', number] }), 1500)
       }}
     >
