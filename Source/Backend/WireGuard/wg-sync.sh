@@ -60,7 +60,8 @@ fi
 export PGPASSWORD="$WG_DB_PASSWORD" PGCONNECT_TIMEOUT=5
 q() { psql -h "$DB_HOST" -p "$DB_PORT" -U chalkphone_wg -d kidphone -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 
-until q -v key="$PUB" -c "SELECT app.wg_set_server_key(:'key')" >/dev/null; do
+# psql fills in :'key' only in SQL it reads from stdin or a file, never in -c.
+until printf "SELECT app.wg_set_server_key(:'key');\n" | q -v key="$PUB" >/dev/null; do
     log "waiting for the database to publish the server key"
     sleep 5
 done
