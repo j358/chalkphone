@@ -23,6 +23,15 @@ pub const LINK_MINUTES: i64 = 15;
 pub struct Tunnel {
     pub config: String,
     pub address: String,
+    /// What the WireGuard app should call it: the file's name, or the name to type after scanning.
+    pub name: String,
+}
+
+/// `ChalkPhone-5681`: the tunnel's name in the WireGuard app, which allows at most 15 characters.
+// Verifies: DS-SEC-004 (wireguard) [FR-MGT-006] (the tunnel file is named for the contact, as WireGuard shows it)
+pub fn tunnel_name(number: &str) -> String {
+    let long = format!("ChalkPhone-{number}");
+    if long.len() <= 15 { long } else { format!("Chalk-{number}") }
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -116,7 +125,11 @@ pub async fn make_tunnel(pool: &PgPool, household: Uuid, number: &str, sip: &Sip
     .await?;
     tx.commit().await?;
     tracing::info!(number, %address, "contact tunnel key made");
-    Ok(Tunnel { config: config_text(&keys.private, address, &server_key, endpoint, subnet), address: address.to_string() })
+    Ok(Tunnel {
+        config: config_text(&keys.private, address, &server_key, endpoint, subnet),
+        address: address.to_string(),
+        name: tunnel_name(number),
+    })
 }
 
 /// The lowest peer address in the subnet that no one holds.
@@ -282,6 +295,14 @@ mod tests {
         assert!(c.contains("AllowedIPs = 10.77.0.1/32\n"));
         assert!(c.contains("Endpoint = vpn.example:51820\n"));
         assert!(!c.contains("DNS"));
+    }
+
+    #[test]
+    fn tunnel_names_fit_wireguard() {
+        assert_eq!(tunnel_name("5681"), "ChalkPhone-5681");
+        assert_eq!(tunnel_name("12345"), "Chalk-12345");
+        assert_eq!(tunnel_name("1234567"), "Chalk-1234567");
+        assert!(["5681", "123456", "1234567"].iter().all(|n| tunnel_name(n).len() <= 15));
     }
 
     #[test]

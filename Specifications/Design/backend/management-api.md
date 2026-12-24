@@ -61,6 +61,7 @@ Accounts are addressed by number.
 | GET | `/api/phones/{number}/speed-dials` | List a phone's speed dials |
 | POST | `/api/phones/{number}/certificate` | Internet‑facing servers: sign the phone's certificate request |
 | POST | `/api/contacts/{number}/tunnel` | Internet‑facing servers: make the contact's WireGuard key pair, replacing any earlier one; returns the config once (`no-store`), and keeps only the public key ([wireguard.md §3](wireguard.md#3-keys)) |
+| POST | `/api/contacts/{number}/tunnel/conf` | The same, answered as the file `ChalkPhone-{number}.conf` (`attachment`, `no-store`), for a form post on the mobile itself |
 | GET | `/api/contacts/{number}/tunnel` | The setup page's ticks: the tunnel's address, when it was made and its latest handshake; when Linphone last fetched its settings; whether the contact is registered |
 | POST | `/api/contacts/{number}/provisioning` | Make Linphone's one‑time settings link, valid 15 minutes; returns the URL for the QR code ([wireguard.md §5](wireguard.md#5-linphones-settings-link)) |
 | GET | `/p/{token}` | No session: Linphone fetches its settings once; issues a fresh SIP password. 410 when used or expired |

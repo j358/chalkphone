@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import QRCode from 'qrcode'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Notice } from '@/components/ui/misc'
 import { Panel, PanelBody } from '@/components/ui/panel'
@@ -14,6 +14,9 @@ export const tunnelUp = (s: TunnelStatus | undefined) =>
 /** Linphone has fetched the link made at `since`. */
 export const fetchedSince = (s: TunnelStatus | undefined, since: number) =>
   !!s?.settings_fetched_at && Date.parse(s.settings_fetched_at) >= since - 1000
+
+/** The tunnel's name in WireGuard (at most 15 characters), as the server names the file: `ChalkPhone-5681`. */
+export const tunnelName = (number: string) => (`ChalkPhone-${number}`.length <= 15 ? `ChalkPhone-${number}` : `Chalk-${number}`)
 
 /** "12:04" left of a link, or null once it has run out. */
 export function timeLeft(expiresAt: string, now: number): string | null {
@@ -75,9 +78,11 @@ export function AppSetupPanel({ number }: { number: string }) {
   const server = useQuery({ queryKey: ['sip-server'], queryFn: api.sipServer })
   const [tunnel, setTunnel] = useState<Tunnel | null>(null)
   const [link, setLink] = useState<(SettingsLink & { made: number }) | null>(null)
-  const [confirming, setConfirming] = useState(false)
+  // A tunnel file downloaded on this visit: its key went straight to the download, so the page only watches.
+  const [downloaded, setDownloaded] = useState(false)
+  const [confirming, setConfirming] = useState<'qr' | 'file' | null>(null)
   const now = useNow(link !== null)
-  const watching = tunnel !== null || (link !== null && timeLeft(link.expires_at, now) !== null)
+  const watching = tunnel !== null || downloaded || (link !== null && timeLeft(link.expires_at, now) !== null)
   const status = useQuery({
     queryKey: ['tunnel', number],
     queryFn: () => api.tunnelStatus(number),
@@ -88,7 +93,8 @@ export function AppSetupPanel({ number }: { number: string }) {
     mutationFn: () => api.makeTunnel(number),
     onSuccess: (t) => {
       setTunnel(t)
-      setConfirming(false)
+      setDownloaded(false)
+      setConfirming(null)
       void qc.invalidateQueries({ queryKey: ['tunnel', number] })
     },
   })
@@ -101,8 +107,22 @@ export function AppSetupPanel({ number }: { number: string }) {
   const hadTunnel = !!status.data?.address
   const left = link ? timeLeft(link.expires_at, now) : null
   const fetched = link ? fetchedSince(status.data, link.made) : false
-  const download = useMemo(() => (tunnel ? URL.createObjectURL(new Blob([tunnel.config], { type: 'text/plain' })) : null), [tunnel])
-  useEffect(() => () => void (download && URL.revokeObjectURL(download)), [download])
+  const name = tunnelName(number)
+  // A plain form post: the server answers with the file under its name, which every mobile browser keeps.
+  const fileForm = (label: string, primary = false) => (
+    <form
+      method="post"
+      action={`/api/contacts/${encodeURIComponent(number)}/tunnel/conf`}
+      onSubmit={() => {
+        setTunnel(null)
+        setDownloaded(true)
+        setConfirming(null)
+        setTimeout(() => void qc.invalidateQueries({ queryKey: ['tunnel', number] }), 1500)
+      }}
+    >
+      <Button type="submit" variant={primary ? 'primary' : 'outline'}>{label}</Button>
+    </form>
+  )
 
   if (server.isPending) return null
   if (server.data?.tls && !viaTunnel) {
@@ -133,25 +153,29 @@ export function AppSetupPanel({ number }: { number: string }) {
               <>
                 <Qr text={tunnel.config} label="WireGuard tunnel code" />
                 <p className="m-0 text-sm">
-                  In WireGuard, tap <b>+</b>, then <b>Create from QR code</b> and scan this. On the phone itself, download the
-                  file and open it with WireGuard. Turn the tunnel on.
+                  In WireGuard, tap <b>+</b>, then <b>Create from QR code</b>, scan this and name it <b>{name}</b>. Turn the tunnel on.
                 </p>
-                <a
-                  href={download ?? undefined}
-                  download={`chalkphone-${number}.conf`}
-                  className="self-start text-sm font-medium"
-                >
-                  Download for WireGuard (.conf)
-                </a>
                 <Notice tone="info">Shown once: this code holds the tunnel’s key, and isn’t kept here. Leaving the page means making a new one.</Notice>
+                <Tick on={tunnelUp(status.data)}>{tunnelUp(status.data) ? 'Connected' : 'Waiting for the tunnel to connect'}</Tick>
+              </>
+            ) : downloaded ? (
+              <>
+                <p className="m-0 text-sm">
+                  Open <b>{name}.conf</b> from the phone’s downloads with WireGuard, then turn the tunnel on. The file holds the
+                  tunnel’s key: delete it from the downloads afterwards.
+                </p>
                 <Tick on={tunnelUp(status.data)}>{tunnelUp(status.data) ? 'Connected' : 'Waiting for the tunnel to connect'}</Tick>
               </>
             ) : confirming ? (
               <>
                 <p className="m-0 text-sm">Make a new tunnel? The old one stops working on that phone until this one is added.</p>
                 <div className="flex flex-wrap gap-2.5">
-                  <Button onClick={() => makeTunnel.mutate()} disabled={makeTunnel.isPending}>Make new tunnel</Button>
-                  <Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
+                  {confirming === 'qr' ? (
+                    <Button onClick={() => makeTunnel.mutate()} disabled={makeTunnel.isPending}>Make new tunnel</Button>
+                  ) : (
+                    fileForm('Make new tunnel', true)
+                  )}
+                  <Button variant="outline" onClick={() => setConfirming(null)}>Cancel</Button>
                 </div>
               </>
             ) : (
@@ -160,14 +184,23 @@ export function AppSetupPanel({ number }: { number: string }) {
                   Install <b>WireGuard</b> from the App Store or Google Play.
                   {hadTunnel && (tunnelUp(status.data) || status.data?.last_handshake ? ' This contact has a tunnel already.' : ' A tunnel was made but hasn’t connected yet.')}
                 </p>
-                <Button
-                  variant="outline"
-                  className="self-start"
-                  disabled={makeTunnel.isPending}
-                  onClick={() => (hadTunnel ? setConfirming(true) : makeTunnel.mutate())}
-                >
-                  {hadTunnel ? 'Make a new tunnel' : 'Make tunnel'}
-                </Button>
+                <div className="flex flex-wrap gap-2.5">
+                  <Button
+                    variant="outline"
+                    disabled={makeTunnel.isPending}
+                    onClick={() => (hadTunnel ? setConfirming('qr') : makeTunnel.mutate())}
+                  >
+                    Show QR code
+                  </Button>
+                  {hadTunnel ? (
+                    <Button variant="outline" onClick={() => setConfirming('file')}>Download on this phone</Button>
+                  ) : (
+                    fileForm('Download on this phone')
+                  )}
+                </div>
+                <p className="m-0 text-[13px] text-muted-foreground">
+                  On a computer, show the code and scan it with the phone. On the phone itself, download {name}.conf.
+                </p>
               </>
             )}
             {makeTunnel.isError && <Notice>{errorText(makeTunnel.error)}</Notice>}

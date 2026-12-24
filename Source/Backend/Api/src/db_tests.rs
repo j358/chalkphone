@@ -681,3 +681,62 @@ async fn wireguard_role_reads_the_view_only() {
     .unwrap();
     assert_eq!((login, view, peers, accts, f1, f2), (true, true, false, false, true, false));
 }
+
+// Tests: DS-SEC-004 (wireguard) [FR-MGT-006] (the tunnel file downloads as ChalkPhone-<number>.conf, never cached)
+#[tokio::test]
+async fn tunnel_file_downloads_under_its_name() {
+    use axum::extract::ConnectInfo;
+    use tower::ServiceExt;
+    let Some(pool) = db().await else { return };
+    publish_server_key(&pool).await;
+    let (h, e) = household(&pool).await;
+    let c = accounts::add(&pool, h, Kind::Contact, &tunnel_sip()).await.unwrap();
+    let state = crate::http::AppState {
+        pool,
+        pepper: std::sync::Arc::new(zeroize::Zeroizing::new(PEPPER)),
+        sip: std::sync::Arc::new(tunnel_sip()),
+        ca: None,
+        sessions: Default::default(),
+        secure_cookie: false,
+        guard: Default::default(),
+        public_url: "https://phones.example".into(),
+    };
+    let app = crate::http::router(state, None);
+    let send = |req: axum::http::Request<axum::body::Body>| {
+        let app = app.clone();
+        let mut req = req;
+        req.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))));
+        async move { app.oneshot(req).await.unwrap() }
+    };
+    let signed_in = send(
+        axum::http::Request::post("/api/session")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(format!(r#"{{"email":"{e}","password":"{PW}"}}"#)))
+            .unwrap(),
+    )
+    .await;
+    assert!(signed_in.status().is_success());
+    let cookie = signed_in.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    // A browser form post: no JSON, the session cookie only.
+    let res = send(
+        axum::http::Request::post(format!("/api/contacts/{}/tunnel/conf", c.number))
+            .header("cookie", &cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status(), axum::http::StatusCode::OK);
+    let hd = res.headers();
+    assert_eq!(hd["content-disposition"], format!("attachment; filename=\"ChalkPhone-{}.conf\"", c.number).as_str());
+    assert_eq!(hd["cache-control"], "no-store");
+    assert_eq!(hd["content-type"], "application/octet-stream");
+    let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8(body.to_vec()).unwrap().starts_with("[Interface]\nPrivateKey = "));
+    // Without the session: refused.
+    let anon = send(
+        axum::http::Request::post(format!("/api/contacts/{}/tunnel/conf", c.number)).body(axum::body::Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(anon.status(), axum::http::StatusCode::UNAUTHORIZED);
+}

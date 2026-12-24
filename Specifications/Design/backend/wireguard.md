@@ -77,7 +77,7 @@ The web app is on public 443 only ([ADR-016](../../Decisions/ADR-016-public-web-
 
 On the contact's page, "Set up app":
 
-1. **Tunnel** (internet mode only): "Install WireGuard", then a QR code to scan in the WireGuard app, or the `.conf` file to download and open on the mobile. Shown once; leaving the page means starting again, which replaces the key (after a confirm, if the contact had one). Ticks when the server sees a handshake since the key was made.
+1. **Tunnel** (internet mode only): "Install WireGuard", then either "Show QR code", to scan in the WireGuard app and name `ChalkPhone-<number>`, or "Download on this phone", a plain form post that the server answers with the file `ChalkPhone-<number>.conf` (`Content-Disposition: attachment`), so every mobile browser keeps the name and WireGuard takes it as the tunnel's name. The name is `Chalk-<number>` where that would pass WireGuard's 15 characters. Each makes a new key. Shown once; leaving the page means starting again, which replaces the key (after a confirm, if the contact had one). Ticks when the server sees a handshake since the key was made.
 2. **Linphone:** "Install Linphone", then a QR code for Linphone's scanner, or "Open in Linphone" on the mobile. Counts down its 15 minutes. Ticks when Linphone has fetched its settings, and again when the contact registers (`GET /api/contacts/{number}/tunnel` reports all three).
 
 On an internet‑facing server without a tunnel, the panel says contacts' apps can't connect yet. A separate panel still issues a SIP login to type by hand, for another app.
