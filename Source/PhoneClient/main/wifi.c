@@ -15,11 +15,14 @@ static bool s_up;
 static TimerHandle_t s_retry;
 static int s_tx_dbm;
 static bool s_started;                      // wifi_start ran: the driver is ours to keep
+static volatile bool s_scanning;            // SCAN holds off the reconnect loop, whose own scans would cancel it
 
 // Verifies: DS-PHN-003 (sip-ua) [FR-PHN-016] (Wi-Fi reconnects on its own)
 static void retry_connect(TimerHandle_t t)
 {
-    esp_wifi_connect();
+    if (!s_scanning) {
+        esp_wifi_connect();
+    }
 }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -28,12 +31,14 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *d = data;
-        ESP_LOGW(TAG, "Disconnected (reason %d), retrying", d->reason);
         if (s_up) {
             s_up = false;
             s_cb(false, NULL);
         }
-        xTimerStart(s_retry, 0);            // retry in 1 s without blocking the event loop
+        if (!s_scanning) {
+            ESP_LOGW(TAG, "Disconnected (reason %d), retrying", d->reason);
+            xTimerStart(s_retry, 0);        // retry in 1 s without blocking the event loop
+        }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *e = data;
         char ip[16];
@@ -109,7 +114,15 @@ int wifi_scan(wifi_seen_t *out, int max, int *hidden, const char **why)
 {
     static bool netif_made;
     bool ours = !s_started;     // a phone not set up: start the driver just for this
+    // A set-up phone that isn't connected (its network out of reach, say) keeps trying to connect, and each
+    // try's own scan cancels ours (seen: OK 0 0 in 0.4 s). Hold the tries off and stop the current one.
+    bool paused = s_started && !s_up;
     *hidden = 0;
+    if (paused) {
+        s_scanning = true;
+        xTimerStop(s_retry, 0);
+        esp_wifi_disconnect();
+    }
     if (ours) {
         if (!netif_made) {
             esp_netif_create_default_wifi_sta();
@@ -171,6 +184,10 @@ int wifi_scan(wifi_seen_t *out, int max, int *hidden, const char **why)
     if (ours) {
         esp_wifi_stop();
         esp_wifi_deinit();                  // its RAM back until setup restarts the phone
+    }
+    if (paused) {
+        s_scanning = false;
+        esp_wifi_connect();                 // back to trying the stored network
     }
     if (err != ESP_OK) {
         *why = err == ESP_ERR_WIFI_STATE ? "Wi-Fi is busy connecting, try again" : esp_err_to_name(err);
