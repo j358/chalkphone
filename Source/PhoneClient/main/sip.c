@@ -73,6 +73,7 @@ static esp_tls_t *s_tls;                    // TLS: the one connection to the se
 static int s_tls_fd = -1;
 static int s_tls_port;                      // our end of it, for Via and Contact
 static int64_t s_tls_tx_at;                 // last write: a keepalive ping goes after KEEPALIVE_MS of quiet
+static esp_tls_client_session_t *s_session; // the last handshake's session, offered on reconnect (RAM only)
 static char s_rx[2 * SIP_BUF + 1];          // TLS: bytes received, not yet a whole message
 static int s_rx_len;
 static struct sockaddr_in s_server;
@@ -1211,6 +1212,9 @@ static bool tls_connect(void)
         check = "server checked against public CAs";
 #endif
     }
+    // Resumption: a reconnect offers the last session's ID; Asterisk keeps a session cache, so it can skip the
+    // certificates and key exchange (no ticket: it issues none). Kept in RAM only, so a power cycle starts afresh.
+    cfg.client_session = s_session;
     if (s_cfg.cert && s_cfg.key) {      // mutual TLS: the server asks for it
         cfg.clientcert_buf = s_cfg.cert;
         cfg.clientcert_bytes = s_cfg.cert_len;
@@ -1230,8 +1234,23 @@ static bool tls_connect(void)
     int ok = esp_tls_conn_new_sync(s_cfg.server, strlen(s_cfg.server), s_cfg.server_port, &cfg, tls);
     size_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     heap_caps_monitor_local_minimum_free_size_stop();
-    ESP_LOGI(TAG, "TLS connect and handshake: %d ms, internal RAM lowest during it %u bytes", (int)(now_ms() - t0),
-             (unsigned)low);
+    if (ok != 1 && s_session) {
+        esp_tls_free_client_session(s_session);     // perhaps the server forgot it: offer none next time
+        s_session = NULL;
+    }
+    esp_tls_client_session_t *fresh = ok == 1 ? esp_tls_get_client_session(tls) : NULL;
+    bool resumed = fresh && s_session &&
+        fresh->saved_session.MBEDTLS_PRIVATE(id_len) == s_session->saved_session.MBEDTLS_PRIVATE(id_len) &&
+        memcmp(fresh->saved_session.MBEDTLS_PRIVATE(id), s_session->saved_session.MBEDTLS_PRIVATE(id),
+               fresh->saved_session.MBEDTLS_PRIVATE(id_len)) == 0;
+    if (fresh) {
+        if (s_session) {
+            esp_tls_free_client_session(s_session);
+        }
+        s_session = fresh;
+    }
+    ESP_LOGI(TAG, "TLS connect and handshake: %d ms (%s), internal RAM lowest during it %u bytes",
+             (int)(now_ms() - t0), resumed ? "session resumed" : "full handshake", (unsigned)low);
     if (ok != 1) {
         esp_tls_error_handle_t e = NULL;
         int code = 0, flags = 0;
