@@ -329,10 +329,12 @@
     "label": "dead-call-timeout",
     "domain": "domain/calling.md",
     "architecture": [
-      "PhoneClient"
+      "PhoneClient",
+      "Backend/Asterisk"
     ],
     "design": [
-      "DS-PHN-004"
+      "DS-PHN-004",
+      "DS-CAL-001"
     ],
     "tests": [],
     "status": "implemented"
@@ -722,7 +724,7 @@
     "status": "specified"
   },
   "FR-MGT-006": {
-    "title": "Contact's softphone is set up by scanning a QR code",
+    "title": "Contact's softphone is set up from the web app by QR code or link; tunnel first on an internet-facing server",
     "label": "qr-provisioning",
     "domain": "domain/management.md",
     "architecture": [
@@ -731,7 +733,8 @@
     ],
     "design": [
       "DS-MGT-001",
-      "DS-MGT-003"
+      "DS-MGT-003",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "partial"
@@ -1148,8 +1151,8 @@
     "status": "implemented"
   },
   "FR-SEC-007": {
-    "title": "Internet-facing server: nothing on a home network is made internet-reachable",
-    "label": "nothing-at-home",
+    "title": "Internet-facing server: no path into any network it shares",
+    "label": "isolated-from-home",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
       "Backend/Asterisk"
@@ -1161,7 +1164,7 @@
     "status": "specified"
   },
   "FR-SEC-008": {
-    "title": "Internet-facing server: SIP only over TLS 1.2+ with a ChalkPhone CA client certificate",
+    "title": "Internet-facing server: SIP from the internet only over TLS 1.2+ with a phone CA client certificate; contacts' apps through the tunnel",
     "label": "mutual-tls",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
@@ -1170,20 +1173,22 @@
     ],
     "design": [
       "DS-PHN-003",
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
   },
   "FR-SEC-009": {
-    "title": "Internet-facing server: no SIP listener on port 5060",
+    "title": "Internet-facing server: no SIP on 5060 on any internet-reachable address; TCP only inside the tunnel",
     "label": "no-5060",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
       "Backend/Asterisk"
     ],
     "design": [
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1211,7 +1216,8 @@
     ],
     "design": [
       "DS-PHN-003",
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1239,14 +1245,15 @@
     ],
     "design": [
       "DS-MGT-001",
-      "DS-SEC-001"
+      "DS-SEC-001",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
   },
   "FR-SEC-013": {
-    "title": "The root CA private key is never stored on the server",
-    "label": "ca-key-offline",
+    "title": "Root CA key on the server only encrypted, passphrase elsewhere, out of the services' reach",
+    "label": "ca-key-guarded",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
       "Backend/Asterisk"
@@ -1354,7 +1361,7 @@
       "DS-OPS-001"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   },
   "FR-OPS-002": {
     "title": "A backup has been restored and calls work against it",
@@ -1367,7 +1374,7 @@
       "DS-OPS-001"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "partial"
   },
   "FR-OPS-003": {
     "title": "Internet-facing server: one script builds it from a bare Debian image",
@@ -1408,6 +1415,46 @@
       "DS-OPS-001"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
+  },
+  "FR-SEC-021": {
+    "title": "Internet-facing web app: sign-in and setup-code guessing limited per address and per account",
+    "label": "auth-limits",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-MGT-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-SEC-022": {
+    "title": "WireGuard tunnel reaches only the ChalkPhone services on the server; contacts' accounts only through it",
+    "label": "tunnel-scope",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-004"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-SEC-023": {
+    "title": "Each contact app's tunnel key is made by the server, handed over once, never stored; closed within 5 s on removal",
+    "label": "tunnel-keys",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-SEC-004"
+    ],
+    "tests": [],
+    "status": "partial"
   }
 }

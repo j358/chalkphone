@@ -44,3 +44,14 @@ export function Spinner({ label = 'Loading' }: { label?: string }) {
     </p>
   )
 }
+
+/** Whether a phone is connected to the server now, as its live registration says. */
+export function PhoneStatus({ registered, enabled = true }: { registered: boolean; enabled?: boolean }) {
+  if (!enabled) return <Badge>Turned off</Badge>
+  return (
+    <Badge tone={registered ? 'ok' : 'warn'}>
+      <span aria-hidden="true" className={cn('size-2 rounded-full', registered ? 'bg-ok' : 'bg-warn')} />
+      {registered ? 'Connected' : 'Not connected'}
+    </Badge>
+  )
+}

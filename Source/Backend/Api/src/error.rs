@@ -14,6 +14,12 @@ pub enum AppError {
     NotFound,
     #[error("{1}")]
     Conflict(&'static str, String),
+    /// Too many failed attempts (guard.rs); try again after the duration.
+    #[error("too many attempts; try again in {} minutes", .0.as_secs().div_ceil(60).max(1))]
+    TooMany(std::time::Duration),
+    /// Every password check is busy (guard.rs).
+    #[error("the server is busy; try again in a moment")]
+    Busy,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -53,6 +59,8 @@ impl IntoResponse for AppError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict(code, _) => (StatusCode::CONFLICT, *code),
+            Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
+            Self::Busy => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
             Self::Internal(e) => {
                 // Errors carry SQL and ids, never request bodies, so they are safe to log.
                 tracing::error!(error = %e, "internal error");
@@ -63,6 +71,15 @@ impl IntoResponse for AppError {
             Self::Internal(_) => "internal error".to_string(),
             other => other.to_string(),
         };
-        (status, Json(serde_json::json!({ "error": code, "message": message }))).into_response()
+        let mut res = (status, Json(serde_json::json!({ "error": code, "message": message }))).into_response();
+        let retry = match &self {
+            Self::TooMany(wait) => Some(wait.as_secs().max(1)),
+            Self::Busy => Some(5),
+            _ => None,
+        };
+        if let Some(s) = retry {
+            res.headers_mut().insert(axum::http::header::RETRY_AFTER, s.into());
+        }
+        res
     }
 }

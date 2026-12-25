@@ -50,14 +50,15 @@ ssh <user>@<host> 'cd ~/kidphone && docker compose pull && docker compose up -d'
 phone (ESP32) ─┐   TLS 5061, client cert            ┌─ server (Docker)
                ├──────────────────────────────────▶ │   asterisk  host net: TLS 5061, SRTP on the RTP range/udp
 parent app    ─┘   SRTP RTP range/udp               │   postgres  127.0.0.1 only
-                                                     │   web app   not public at first (SSH tunnel)
-                                                     └─ firewall: 5061/tcp, the RTP range/udp, SSH restricted
+browser ─────────  HTTPS 443 ─────────────────────▶ │   caddy     443 → web app on 127.0.0.1 (ADR-016)
+                                                     └─ firewall: 443/tcp, 5061/tcp, the RTP range/udp; SSH restricted
 ```
 
-- **Front door:** mutual TLS on 5061, no 5060, SRTP ([ADR-007](../Decisions/ADR-007-internet-facing-mutual-tls.md), [tls-and-srtp.md](../Design/backend/tls-and-srtp.md)). An internet‑facing server isn't on a home network ([FR-SEC-007](../Requirements/domain/security-and-privacy.md#2-exposure)).
+- **Front door:** mutual TLS on 5061, no 5060, SRTP ([ADR-007](../Decisions/ADR-007-internet-facing-mutual-tls.md), [tls-and-srtp.md](../Design/backend/tls-and-srtp.md)). An internet‑facing server shares no home network except through an isolated segment ([FR-SEC-007](../Requirements/domain/security-and-privacy.md#2-exposure), [tls-and-srtp §6](../Design/backend/tls-and-srtp.md#6-isolation-from-home-networks)).
 - **Behind 1:1 NAT:** set `SIP_EXTERNAL_ADDRESS` and `SIP_LOCAL_NET` in `.env`. The entrypoint renders them into the transports' `external_signaling_address`, `external_media_address` and `local_net`; without them Asterisk advertises its private address and calls have no audio.
 - **Connection reuse:** phones behind home routers can't accept inbound connections, so Asterisk sends incoming calls down the phone's own TLS connection (`rewrite_contact=yes`; the phone keeps it open).
 - **RTP range** (`RTP_START`, `RTP_END`) is sized for the server: each call through Asterisk uses two RTP/RTCP port pairs, so the default 100 ports carry only about 25 calls.
+- **Web app** on 443 to everyone, behind Caddy ([ADR-016](../Decisions/ADR-016-public-web-app.md), [management-api §5](../Design/backend/management-api.md#5-internet-exposure)): certificate by TLS‑ALPN‑01, so nothing listens on 80; no access log; fail2ban on the service's `auth failed` line; per‑source connection limits; a switch that closes 443 to all but the home network, by hand or automatically. Admin stays on the command line.
 - **Backups** leave the host ([operations §1](../Design/backend/operations.md#1-backups)).
 
 ## 4. Capacity

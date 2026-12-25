@@ -23,5 +23,7 @@
 | [ADR-012](ADR-012-minimal-account-data.md) | Minimal account data: hashed email, encrypted names | Accepted; reset email amended by ADR‑014 |
 | [ADR-013](ADR-013-phone-setup-from-browser.md) | Phones are set up from the browser over USB | Accepted |
 | [ADR-014](ADR-014-admin-managed-households.md) | Households are created by a server admin; no email | Accepted |
-| [ADR-015](ADR-015-lan-https-front-door.md) | v1 web app on the LAN over HTTPS, behind Caddy | Accepted |
+| [ADR-015](ADR-015-lan-https-front-door.md) | v1 web app on the LAN over HTTPS, behind Caddy | Accepted; internet‑facing servers follow ADR‑016 |
+| [ADR-016](ADR-016-public-web-app.md) | The parents' web app on the internet, on 443 | Accepted |
+| [ADR-017](ADR-017-contacts-apps-over-wireguard.md) | Contacts' apps reach an internet‑facing server over WireGuard | Accepted |
 | [DES-2026-10-12](DES-2026-10-12-handset-selection.md) | Handset selection and the AGC gain ceiling | Current |

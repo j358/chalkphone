@@ -11,9 +11,30 @@ const SECRET = new Set<Key>(['wifi_pass', 'sip_pass'])
 export type Shown = Partial<Record<Exclude<Key, 'wifi_pass' | 'sip_pass'>, string>> & {
   wifi_pass_set: boolean
   sip_pass_set: boolean
+  /** Mutual TLS: the phone's certificate expiry (YYYY-MM-DD), null when it has none, undefined if SHOW didn't say. */
+  cert_not_after?: string | null
+  /** Mutual TLS: whether the phone holds the root it checks the server against; undefined if SHOW didn't say. */
+  ca_set?: boolean
+  /** Mutual TLS: the phone's key curve, 'p256' or 'p384', '' with no key; undefined from firmware that has one curve only. */
+  key?: string
 }
 
 export class SetupError extends Error {}
+
+/** How a scanned network is secured, as SCAN reports it (device-setup.md §2). OWE counts as open. */
+export type Security = 'open' | 'wep' | 'psk' | 'enterprise'
+export interface Network {
+  ssid: string
+  /** Signal strength in dBm, e.g. -48. */
+  rssi: number
+  security: Security
+}
+/** What SCAN found: named networks strongest first, one per name, and a count of hidden ones. */
+export interface ScanResult {
+  networks: Network[]
+  hidden: number
+}
+const SECURITY = new Set<string>(['open', 'wep', 'psk', 'enterprise'])
 
 export class SetupSession {
   private buf = ''
@@ -105,8 +126,12 @@ export class SetupSession {
     for (const l of out.slice(0, -1)) {
       const sp = l.indexOf(' ')
       const key = (sp < 0 ? l : l.slice(0, sp)) as Key
-      if (!KEYS.includes(key)) continue // a stray log line
       const value = decode(sp < 0 ? '' : l.slice(sp + 1))
+      // `cert <not-after>` / `ca <not-after>`, or the bare word when unset (device-setup.md §2).
+      if ((key as string) === 'cert') shown.cert_not_after = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
+      else if ((key as string) === 'ca') shown.ca_set = value !== ''
+      else if ((key as string) === 'key') shown.key = value
+      if (!KEYS.includes(key)) continue // cert, ca, key, or a stray log line
       if (key === 'wifi_pass') shown.wifi_pass_set = value === '*'
       else if (key === 'sip_pass') shown.sip_pass_set = value === '*'
       else shown[key] = value
@@ -121,12 +146,12 @@ export class SetupSession {
   }
 
   /**
-   * Mutual TLS (device-setup.md §2): the phone makes a P-256 key pair, keeps the private key, and answers with a
-   * certificate request, base64 DER. Making the key can take a few seconds.
+   * Mutual TLS (device-setup.md §2): the phone makes a key pair (P-384 when asked and its firmware can, else P-256),
+   * keeps the private key, and answers with a certificate request, base64 DER. Making the key can take a few seconds.
    */
-  async csr(ms = 20000): Promise<string> {
+  async csr(curve?: 'p256' | 'p384', ms = 20000): Promise<string> {
     this.lines = []
-    await this.send('CSR')
+    await this.send(curve ? `CSR ${curve}` : 'CSR')
     for (;;) {
       const l = await this.nextLine(ms)
       if (l === null) throw new SetupError('The phone didn’t answer CSR.')
@@ -142,6 +167,32 @@ export class SetupSession {
   async setDer(key: 'cert' | 'ca', der: string) {
     const last = (await this.ask(`SET ${key} ${der}`)).at(-1)!
     if (last !== 'OK') throw new SetupError(`${key === 'cert' ? 'Certificate' : 'Server check'}: ${reason(last)}`)
+  }
+
+  /**
+   * Nearby 2.4 GHz Wi‑Fi (device-setup.md §2): `AP <rssi> <security> <ssid>` lines, then `OK <listed> <hidden>`.
+   * About 3 s, 4 s on a phone's first scan after boot. Null from firmware without SCAN, so the page falls back to
+   * a typed name.
+   */
+  async scan(ms = 8000): Promise<ScanResult | null> {
+    this.lines = []
+    await this.send('SCAN')
+    const networks: Network[] = []
+    const end = Date.now() + ms
+    for (;;) {
+      const l = await this.nextLine(end - Date.now())
+      if (l === null) throw new SetupError('The phone didn’t answer SCAN.')
+      const ap = l.match(/^AP (-?\d+) (\S+) (\S+)$/)
+      if (ap && SECURITY.has(ap[2]!)) {
+        networks.push({ rssi: Number(ap[1]), security: ap[2] as Security, ssid: decode(ap[3]!) })
+        continue
+      }
+      const ok = l.match(/^OK (\d+) (\d+)$/)
+      if (ok) return { networks, hidden: Number(ok[2]) }
+      if (/^ERR unknown command/i.test(l)) return null
+      if (l.startsWith('ERR')) throw new SetupError(`Wi‑Fi scan: ${reason(l)}`)
+      // anything else: a stray log line
+    }
   }
 
   async commit() {

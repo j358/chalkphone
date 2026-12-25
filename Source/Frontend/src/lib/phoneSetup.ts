@@ -1,4 +1,4 @@
-import type { Key, Shown } from './serial'
+import type { Key, Network, Shown } from './serial'
 
 export interface SetupForm {
   ssid: string
@@ -22,6 +22,12 @@ export interface Plan {
 
 /** A certificate is renewed from 60 days before it expires (tls-and-srtp.md §3). */
 export const RENEW_DAYS = 60
+
+/**
+ * The key curve to ask the phone for: P-384 (tls-and-srtp §3) when its firmware reports its key type, so knows
+ * curves; firmware that doesn't gets a plain CSR and makes P-256.
+ */
+export const csrCurve = (shown: Shown): 'p384' | undefined => (shown.key === undefined ? undefined : 'p384')
 
 /** Days until the phone's certificate expires; null when it has none. */
 export function certDaysLeft(notAfter: string | null, now = Date.now()): number | null {
@@ -84,7 +90,27 @@ export function planSetup(
 
   const newPassword = f.newLogin || !hasLogin(shown, number)
   // Only an internet-facing server needs one. A new login means another device, so it gets its own key too.
+  // Renew when the server's record or the phone itself says the certificate is missing or ending, or the phone
+  // lacks the root. Older firmware doesn't report cert or ca in SHOW (undefined): the server's record decides.
   const left = certDaysLeft(certNotAfter)
-  const newCertificate = server.tls && (newPassword || left === null || left < RENEW_DAYS)
+  const onPhone = shown.cert_not_after === undefined ? left : certDaysLeft(shown.cert_not_after)
+  const newCertificate =
+    server.tls &&
+    (newPassword || left === null || left < RENEW_DAYS || onPhone === null || onPhone < RENEW_DAYS || shown.ca_set === false)
   return { sets, newPassword, newCertificate }
+}
+
+/** Signal bars, 1 to 4, from a scanned network's dBm. */
+export const bars = (rssi: number) => (rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1)
+
+/** The phone can't join WPA‑Enterprise networks (they need a username and certificate), so they can't be picked. */
+export const canJoin = (n: Network) => n.security !== 'enterprise'
+
+/**
+ * Picking a scanned network: its name, and "Open network" from how it is secured. A password typed for another
+ * network is dropped.
+ */
+export function pick(f: SetupForm, n: Network): SetupForm {
+  const open = n.security === 'open'
+  return { ...f, ssid: n.ssid, openNetwork: open, wifiPass: open || n.ssid !== f.ssid ? '' : f.wifiPass }
 }

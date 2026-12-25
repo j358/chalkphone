@@ -4,7 +4,7 @@
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md)
 >
-> **Status:** partial. Built in [`Source/Frontend`](../../../Source/Frontend). Built so far: sign in, welcome, phones, the phone page and contacts; names for own and linked accounts; phone setup over USB serial; a SIP login panel on the phone page for handsets built with their login compiled in; share links (make on a phone or contact page, open and accept at `/share/<code>`) and Links. Still to come: parents (with their names and key sharing), the phone certificate in phone setup, call now, registration status and the admin pages.
+> **Status:** partial. Built in [`Source/Frontend`](../../../Source/Frontend). Built so far: sign in, welcome, phones, the phone page and contacts; names for own and linked accounts; phone setup over USB serial; a SIP login panel on the phone page for handsets built with their login compiled in; share links (make on a phone or contact page, open and accept at `/share/<code>`) and Links. Still to come: parents (with their names and key sharing), the phone certificate in phone setup, call now and the admin pages. Phones' connection status is built (from registrations; see management-api §3).
 
 Vite + React + TypeScript + shadcn/ui, built to static files that the Rust service serves. All data goes through the [management API](../backend/management-api.md); the SPA holds no secrets.
 
@@ -14,10 +14,10 @@ Vite + React + TypeScript + shadcn/ui, built to static files that the Rust servi
 |---|---|---|
 | Sign in | Email, password; "Forgot your password? Ask your server's admin for a reset link"; "I have a setup code" | FR-MGT-001, FR-MGT-021 |
 | Welcome (first login or reset) | Opened from `/welcome/<token>` or a typed code; shows the email to sign in with is the one the admin entered; set password. A reset warns that names will be cleared | FR-MGT-021, FR-MGT-022 |
-| Phones | List of phones (name or number) with registration status; add phone | FR-MGT-003, FR-MGT-012 |
+| Phones | List of phones (name or number) with their status ("Connected", "Not connected" or "Turned off"), refreshed every 5 s while the page is open; add phone. The phone's page shows the same status under its name | FR-MGT-003, FR-MGT-012 |
 | Phone detail | Name; hotline picker; speed dials (1–3 digit codes); allow‑list grid (party × can call / can receive; own side editable, a linked household's side shown read‑only); "Call now" per contact; "Share"; remove. "Set up over USB" opens Phone setup. "SIP login (compiled‑in phones)" issues a fresh login and shows it once, for a phone built with its login in `secrets.h` | FR-MGT-007, FR-MGT-009 to FR-MGT-011, FR-MGT-013 |
-| Phone setup | `/phones/<number>/setup`. Connect over Web Serial (warns that it restarts the phone); the Wi‑Fi name and password are typed here and go only to the phone; server address and login come from the API; send only what changed ([device-setup §4](../phone-client/device-setup.md#4-browser-side)); erase. To come: the certificate round trip for mutual TLS | FR-PHN-019, FR-SEC-018 |
-| Contacts | List; add; name; remove; "Set up app" shows a QR code for a limited time; "Share" | FR-MGT-004, FR-MGT-006, FR-MGT-013 |
+| Phone setup | `/phones/<number>/setup`. Connect over Web Serial (warns that it restarts the phone); the phone's Wi‑Fi scan to pick the network from, or the name typed; the password is typed here and goes only to the phone; server address and login come from the API; send only what changed ([device-setup §4](../phone-client/device-setup.md#4-browser-side)); erase. To come: the certificate round trip for mutual TLS | FR-PHN-019, FR-SEC-018 |
+| Contacts | List; add; name; remove; "Set up app": on an internet‑facing server the WireGuard tunnel first, then Linphone, each a QR code or a link to tap on the mobile, with a tick when the server sees it ([wireguard.md §7](../backend/wireguard.md#7-setup-page)); "Share" | FR-MGT-004, FR-MGT-006, FR-MGT-013 |
 | Share link | Make: pick directions, optional suggested name (put in the `#fragment`). Open: shows the offered number, directions and name; pick my account and my side; accept | FR-MGT-013 to FR-MGT-016, FR-MGT-018 |
 | Links | Linked accounts by my name or their number; rename; remove | FR-MGT-017, FR-MGT-019 |
 | Parents | List; invite a parent or guardian (invite secret in the `#fragment`) | FR-MGT-002 |

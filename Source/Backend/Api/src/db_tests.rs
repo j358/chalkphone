@@ -432,3 +432,341 @@ async fn endpoints_follow_the_sip_mode() {
     accounts::sync_endpoints(&pool, &sip()).await.unwrap();
     assert_eq!(row(fresh.number).await, (None, "no".into(), "no".into()));
 }
+
+// Tests: DS-MGT-002 (data-model) [FR-CAL-002] (a database restored without its roles gets the dialplan role and grants back)
+#[tokio::test]
+async fn dialplan_role_is_remade_after_a_restore_without_roles() {
+    let Some(pool) = db().await else { return };
+    let args = crate::config::DialplanArgs { dialplan_db_password: Some("ab".repeat(24)), wg_db_password: None };
+    let exists = || async {
+        sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT r.rolcanlogin,
+                    has_table_privilege('chalkphone_dialplan', 'app.v_can_call', 'SELECT'),
+                    has_table_privilege('chalkphone_dialplan', 'app.accounts', 'SELECT')
+               FROM pg_roles r WHERE r.rolname = 'chalkphone_dialplan'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+    // What a plain pg_dump restore into a fresh server leaves: the migration marked as run, no role.
+    sqlx::query("DROP OWNED BY chalkphone_dialplan").execute(&pool).await.unwrap();
+    sqlx::query("DROP ROLE chalkphone_dialplan").execute(&pool).await.unwrap();
+    assert_eq!(exists().await, None);
+    crate::enable_dialplan_login(&pool, &args).await.unwrap();
+    assert_eq!(exists().await, Some((true, true, false)), "logs in, reads the views, not the tables");
+    crate::enable_dialplan_login(&pool, &args).await.unwrap(); // and again at the next start
+    assert_eq!(exists().await, Some((true, true, false)));
+}
+
+// Tests: DS-CAL-001 (dialplan) [FR-CAL-024] (the server side: a call whose audio stops is hung up, every endpoint has rtp_timeout 30)
+#[tokio::test]
+async fn every_endpoint_hangs_up_on_silent_media() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap();
+    let t: Option<i32> = sqlx::query_scalar("SELECT rtp_timeout FROM public.ps_endpoints WHERE id = $1")
+        .bind(&phone.number)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(t, Some(30));
+    let unset: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.ps_endpoints WHERE id IN (SELECT number FROM app.accounts) AND rtp_timeout IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unset, 0, "the migration set it on existing endpoints");
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-SEC-021] (the 11th failed sign-in from an address gets 429 with Retry-After, before any password check)
+#[tokio::test]
+async fn sign_in_is_throttled_per_address_behind_the_proxy() {
+    use axum::extract::ConnectInfo;
+    use tower::ServiceExt;
+    let Some(pool) = db().await else { return };
+    let state = crate::http::AppState {
+        pool,
+        pepper: std::sync::Arc::new(zeroize::Zeroizing::new(PEPPER)),
+        sip: std::sync::Arc::new(sip()),
+        ca: None,
+        sessions: Default::default(),
+        secure_cookie: false,
+        guard: Default::default(),
+        public_url: "https://phones.example".into(),
+    };
+    let app = crate::http::router(state, None);
+    let try_sign_in = |client: &'static str| {
+        let app = app.clone();
+        async move {
+            let mut req = axum::http::Request::post("/api/session")
+                .header("content-type", "application/json")
+                .header("x-forwarded-for", client)
+                .body(axum::body::Body::from(format!(r#"{{"email":"{}","password":"wrong password"}}"#, email())))
+                .unwrap();
+            req.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))));
+            app.oneshot(req).await.unwrap()
+        }
+    };
+    for _ in 0..crate::guard::PER_ADDRESS {
+        assert_eq!(try_sign_in("203.0.113.77").await.status(), axum::http::StatusCode::BAD_REQUEST);
+    }
+    let res = try_sign_in("203.0.113.77").await;
+    assert_eq!(res.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
+    assert!(res.headers()["retry-after"].to_str().unwrap().parse::<u64>().unwrap() > 0);
+    assert_eq!(try_sign_in("203.0.113.78").await.status(), axum::http::StatusCode::BAD_REQUEST, "another client is unaffected");
+}
+
+fn tunnel_sip() -> SipArgs {
+    SipArgs {
+        wg_subnet: Some(crate::config::parse_subnet("10.99.0.0/16").unwrap()),
+        wg_endpoint: Some("vpn.example:51820".into()),
+        ..SipArgs::test(crate::config::SipMode::Internet, false)
+    }
+}
+
+async fn publish_server_key(pool: &PgPool) {
+    let k = crate::wg::key_pair();
+    sqlx::query("SELECT app.wg_set_server_key($1)").bind(&k.public).execute(pool).await.unwrap();
+}
+
+// Tests: DS-SEC-004 (wireguard) [FR-SEC-022] (contacts' endpoints only from the tunnel, phones' never from it)
+#[tokio::test]
+async fn endpoints_take_the_tunnel_lists() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let net = tunnel_sip();
+    let lists = |n: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>(
+                "SELECT transport, deny, permit FROM public.ps_endpoints WHERE id = $1",
+            )
+            .bind(n)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let c = accounts::add(&pool, h, Kind::Contact, &net).await.unwrap();
+    let p = accounts::add(&pool, h, Kind::Phone, &net).await.unwrap();
+    assert_eq!(
+        lists(c.number).await,
+        (Some("transport-wg".into()), Some("0.0.0.0/0.0.0.0,::/0".into()), Some("10.99.0.0/16".into()))
+    );
+    assert_eq!(lists(p.number).await, (Some("transport-tls".into()), Some("10.99.0.0/16".into()), None));
+}
+
+// Tests: DS-SEC-004 (wireguard) [FR-SEC-023] (only the public key is kept; again replaces it; off or removed closes it)
+#[tokio::test]
+async fn contact_tunnels() {
+    let Some(pool) = db().await else { return };
+    publish_server_key(&pool).await;
+    let (h, _) = household(&pool).await;
+    let (other, _) = household(&pool).await;
+    let net = tunnel_sip();
+    let c = accounts::add(&pool, h, Kind::Contact, &net).await.unwrap();
+    let phone = accounts::add(&pool, h, Kind::Phone, &net).await.unwrap();
+
+    let t = crate::wg::make_tunnel(&pool, h, &c.number, &net).await.unwrap();
+    let private = t.config.lines().find_map(|l| l.strip_prefix("PrivateKey = ")).unwrap().to_string();
+    let stored: (String, String) =
+        sqlx::query_as("SELECT public_key, host(address) FROM app.wg_peers WHERE number = $1").bind(&c.number).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored.1, t.address);
+    assert_ne!(stored.0, private);
+    let anywhere: i64 = sqlx::query_scalar("SELECT count(*) FROM app.wg_peers WHERE public_key = $1 OR host(address) = $1")
+        .bind(&private)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(anywhere, 0);
+    let in_view = |key: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM app.v_wg_peers WHERE public_key = $1")
+                .bind(key)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(in_view(stored.0.clone()).await, 1);
+
+    // Again: same address, new key; the old key leaves the interface.
+    let again = crate::wg::make_tunnel(&pool, h, &c.number, &net).await.unwrap();
+    assert_eq!(again.address, t.address);
+    assert_eq!(in_view(stored.0.clone()).await, 0);
+    let key2: String = sqlx::query_scalar("SELECT public_key FROM app.wg_peers WHERE number = $1").bind(&c.number).fetch_one(&pool).await.unwrap();
+
+    // Only the household's own contacts, and never a phone.
+    assert!(matches!(crate::wg::make_tunnel(&pool, other, &c.number, &net).await, Err(AppError::NotFound)));
+    assert!(matches!(crate::wg::make_tunnel(&pool, h, &phone.number, &net).await, Err(AppError::NotFound)));
+    assert!(matches!(crate::wg::make_tunnel(&pool, h, &c.number, &sip()).await, Err(AppError::Conflict("no_tunnel", _))));
+
+    // Turned off: out of the view; on again: back. Removed: gone.
+    accounts::set_enabled(&pool, h, &c.number, false).await.unwrap();
+    assert_eq!(in_view(key2.clone()).await, 0);
+    accounts::set_enabled(&pool, h, &c.number, true).await.unwrap();
+    assert_eq!(in_view(key2.clone()).await, 1);
+    accounts::remove(&pool, h, &c.number).await.unwrap();
+    assert_eq!(in_view(key2).await, 0);
+}
+
+// Tests: DS-SEC-004 (wireguard) [FR-SEC-012] (Linphone's link works once; the SIP password is made at the fetch)
+#[tokio::test]
+async fn linphone_settings_link_works_once() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let net = tunnel_sip();
+    let c = accounts::add(&pool, h, Kind::Contact, &net).await.unwrap();
+    let cred = || async {
+        sqlx::query_scalar::<_, String>("SELECT md5_cred FROM public.ps_auths WHERE id = $1").bind(&c.number).fetch_one(&pool).await.unwrap()
+    };
+    let before = cred().await;
+    let link = crate::wg::make_settings_link(&pool, h, &c.number, &net, "https://phones.example").await.unwrap();
+    let token = link.url.rsplit('/').next().unwrap().to_string();
+    assert!(link.url.starts_with("https://phones.example/p/"));
+    assert_eq!(cred().await, before, "making the link issues nothing yet");
+
+    let xml = crate::wg::fetch_settings(&pool, &token, &net).await.unwrap().expect("first fetch");
+    let pw = xml.split(r#"name="passwd" overwrite="true">"#).nth(1).unwrap().split('<').next().unwrap();
+    assert_eq!(cred().await, crypto::md5_cred(&c.number, "asterisk", pw));
+    assert!(crate::wg::fetch_settings(&pool, &token, &net).await.unwrap().is_none(), "second fetch");
+    assert!(crate::wg::fetch_settings(&pool, "nonsense", &net).await.unwrap().is_none());
+
+    // A newer link replaces an unused one; an expired one doesn't work; nor does a turned-off contact's.
+    let a = crate::wg::make_settings_link(&pool, h, &c.number, &net, "https://x").await.unwrap();
+    let b = crate::wg::make_settings_link(&pool, h, &c.number, &net, "https://x").await.unwrap();
+    let tok = |u: &str| u.rsplit('/').next().unwrap().to_string();
+    assert!(crate::wg::fetch_settings(&pool, &tok(&a.url), &net).await.unwrap().is_none());
+    sqlx::query("UPDATE app.provisioning_tokens SET expires_at = now() - interval '1 second' WHERE number = $1")
+        .bind(&c.number)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(crate::wg::fetch_settings(&pool, &tok(&b.url), &net).await.unwrap().is_none());
+    let d = crate::wg::make_settings_link(&pool, h, &c.number, &net, "https://x").await.unwrap();
+    accounts::set_enabled(&pool, h, &c.number, false).await.unwrap();
+    assert!(crate::wg::fetch_settings(&pool, &tok(&d.url), &net).await.unwrap().is_none());
+
+    let st = crate::wg::tunnel_status(&pool, h, &c.number).await.unwrap();
+    assert!(st.settings_fetched_at.is_some() && st.address.is_none() && !st.registered);
+
+    // Internet mode without a tunnel: no link to make.
+    let bare = SipArgs::test(crate::config::SipMode::Internet, false);
+    assert!(matches!(
+        crate::wg::make_settings_link(&pool, h, &c.number, &bare, "https://x").await,
+        Err(AppError::Conflict("no_tunnel", _))
+    ));
+}
+
+// Tests: DS-SEC-004 (wireguard) [FR-SEC-022] (the wireguard service's role reads the peer view only)
+#[tokio::test]
+async fn wireguard_role_reads_the_view_only() {
+    let Some(pool) = db().await else { return };
+    let args = crate::config::DialplanArgs { dialplan_db_password: Some("ab".repeat(24)), wg_db_password: Some("cd".repeat(24)) };
+    crate::enable_dialplan_login(&pool, &args).await.unwrap();
+    let (login, view, peers, accts, f1, f2): (bool, bool, bool, bool, bool, bool) = sqlx::query_as(
+        "SELECT r.rolcanlogin,
+                has_table_privilege('chalkphone_wg', 'app.v_wg_peers', 'SELECT'),
+                has_table_privilege('chalkphone_wg', 'app.wg_peers', 'SELECT'),
+                has_table_privilege('chalkphone_wg', 'app.accounts', 'SELECT'),
+                has_function_privilege('chalkphone_wg', 'app.wg_set_server_key(text)', 'EXECUTE'),
+                has_function_privilege('chalkphone_dialplan', 'app.wg_set_handshake(text, timestamptz)', 'EXECUTE')
+           FROM pg_roles r WHERE r.rolname = 'chalkphone_wg'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((login, view, peers, accts, f1, f2), (true, true, false, false, true, false));
+}
+
+// Tests: DS-SEC-004 (wireguard) [FR-MGT-006] (the tunnel file downloads as ChalkPhone-<number>.conf, never cached)
+#[tokio::test]
+async fn tunnel_file_downloads_under_its_name() {
+    use axum::extract::ConnectInfo;
+    use tower::ServiceExt;
+    let Some(pool) = db().await else { return };
+    publish_server_key(&pool).await;
+    let (h, e) = household(&pool).await;
+    let c = accounts::add(&pool, h, Kind::Contact, &tunnel_sip()).await.unwrap();
+    let state = crate::http::AppState {
+        pool,
+        pepper: std::sync::Arc::new(zeroize::Zeroizing::new(PEPPER)),
+        sip: std::sync::Arc::new(tunnel_sip()),
+        ca: None,
+        sessions: Default::default(),
+        secure_cookie: false,
+        guard: Default::default(),
+        public_url: "https://phones.example".into(),
+    };
+    let app = crate::http::router(state, None);
+    let send = |req: axum::http::Request<axum::body::Body>| {
+        let app = app.clone();
+        let mut req = req;
+        req.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))));
+        async move { app.oneshot(req).await.unwrap() }
+    };
+    let signed_in = send(
+        axum::http::Request::post("/api/session")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(format!(r#"{{"email":"{e}","password":"{PW}"}}"#)))
+            .unwrap(),
+    )
+    .await;
+    assert!(signed_in.status().is_success());
+    let cookie = signed_in.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    // A browser form post: no JSON, the session cookie only.
+    let res = send(
+        axum::http::Request::post(format!("/api/contacts/{}/tunnel/conf", c.number))
+            .header("cookie", &cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(res.status(), axum::http::StatusCode::OK);
+    let hd = res.headers();
+    assert_eq!(hd["content-disposition"], format!("attachment; filename=\"ChalkPhone-{}.conf\"", c.number).as_str());
+    assert_eq!(hd["cache-control"], "no-store");
+    assert_eq!(hd["content-type"], "application/octet-stream");
+    let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8(body.to_vec()).unwrap().starts_with("[Interface]\nPrivateKey = "));
+    // Without the session: refused.
+    let anon = send(
+        axum::http::Request::post(format!("/api/contacts/{}/tunnel/conf", c.number)).body(axum::body::Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(anon.status(), axum::http::StatusCode::UNAUTHORIZED);
+}
+
+// Tests: DS-MGT-001 (management-api) [FR-MGT-003] (registered while Asterisk holds an unexpired registration)
+#[tokio::test]
+async fn phones_show_whether_they_are_registered() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let p = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap();
+    let registered = || async {
+        accounts::list(&pool, h, Kind::Phone).await.unwrap().into_iter().find(|a| a.number == p.number).unwrap().registered
+    };
+    assert!(!registered().await);
+    let id = format!("{};@test", p.number);
+    sqlx::query(
+        "INSERT INTO public.ps_contacts (id, uri, expiration_time, endpoint)
+         VALUES ($1, 'sip:x@192.0.2.9', extract(epoch FROM now())::bigint + 300, $2)",
+    )
+    .bind(&id)
+    .bind(&p.number)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(registered().await);
+    sqlx::query("UPDATE public.ps_contacts SET expiration_time = extract(epoch FROM now())::bigint - 1 WHERE id = $1")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!registered().await, "an expired registration doesn't count");
+    sqlx::query("DELETE FROM public.ps_contacts WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
+}

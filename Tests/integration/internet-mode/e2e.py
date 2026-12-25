@@ -7,6 +7,7 @@ small SIP-over-TLS client: no 5060, no handshake without a ChalkPhone certificat
 both legs, and turning an account off.
 """
 import base64
+import http.server
 import hashlib
 import http.cookiejar
 import json
@@ -30,6 +31,32 @@ ROOT = f"{WORK}/root.crt"  # the ChalkPhone root; the server's certificate must 
 PW = "e2e parent password"
 
 results: list[bool] = []
+
+
+class Alerts(http.server.BaseHTTPRequestHandler):
+    """Takes the registration alerts the web service posts (ALERT_URL in run.sh)."""
+    got: "queue.Queue[str]" = queue.Queue()
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        Alerts.got.put(self.rfile.read(n).decode(errors="replace"))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def wait_alert(text: str, timeout: float) -> str | None:
+    until = time.time() + timeout
+    while time.time() < until:
+        try:
+            msg = Alerts.got.get(timeout=max(0.1, until - time.time()))
+        except queue.Empty:
+            return None
+        if text in msg:
+            return msg
+    return None
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -73,7 +100,10 @@ def openssl(*args: str, data: bytes | None = None) -> bytes:
 def phone_certificate(api: Api, number: str) -> tuple[str, str]:
     """As the setup page does: a key made 'on the phone', its request signed by the server."""
     key = f"{WORK}/phone-{number}.key"
-    openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", key)
+    # P-384, or P-256 with PKI_CURVE=P-256. The request is signed with openssl's default SHA-256 either way: the
+    # server must keep the key's own curve whatever hash signed the request.
+    curve = os.environ.get("E2E_CURVE", "P-384")
+    openssl("genpkey", "-algorithm", "EC", "-pkeyopt", f"ec_paramgen_curve:{curve}", "-out", key)
     csr = openssl("req", "-new", "-key", key, "-subj", "/CN=asks-for-anything", "-outform", "DER")
     signed = api.ok("POST", f"/api/phones/{number}/certificate", {"csr": base64.b64encode(csr).decode()})
     cert = f"{WORK}/phone-{number}.crt"
@@ -85,6 +115,9 @@ def phone_certificate(api: Api, number: str) -> tuple[str, str]:
     # The subject's spacing differs between OpenSSL versions ("CN = x" or "CN=x").
     check(f"{number}: certificate signed as chalkphone-{number}",
           re.search(rf"\bCN\s*=\s*chalkphone-{number}$", subject) is not None, subject)
+    text = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True).stdout.decode()
+    check(f"{number}: certificate keeps the phone's {curve} key", f"NIST CURVE: {curve}" in text,
+          re.findall(r"NIST CURVE: \S+|Unable to load.*", text))
     check(f"{number}: setup gets the ChalkPhone root to check the server",
           base64.b64decode(signed["root_ca"]) == root_der)
     return cert, key
@@ -327,6 +360,8 @@ def refused_without(cert: str | None, key: str | None, user: str, password: str)
 
 
 def main() -> int:
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Alerts)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
     api = Api()
     for _ in range(60):
         try:
@@ -367,8 +402,17 @@ def main() -> int:
     check("no client certificate: nothing answers", ok, why)
     ok, why = refused_without(f"{WORK}/other/stranger.crt", f"{WORK}/other/stranger.key", a, pw[a])
     check("a certificate from another CA: nothing answers", ok, why)
+    # Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (the root never vouches for a phone: a certificate chained to it through the issuing CA, sent with that CA, is refused)
+    ok, why = refused_without(f"{WORK}/rooted/chain.crt", f"{WORK}/rooted/rooted.key", a, pw[a])
+    check("a certificate under the ChalkPhone root, not the phone CA: nothing answers", ok, why)
 
-    ua_a, ua_b = UA(a, pw[a], *cert[a]), UA(b, pw[b], *cert[b])
+    try:
+        ua_a, ua_b = UA(a, pw[a], *cert[a]), UA(b, pw[b], *cert[b])
+    except (ssl.SSLError, OSError) as e:
+        # A certificate the client can't even load (a broken key) or a handshake that fails: everything after
+        # needs both phones connected, so stop here with a count rather than a traceback.
+        check("phones connect with their certificates", False, f"{type(e).__name__}: {e}")
+        return summary()
     check("server certificate checks out against the ChalkPhone root and its name", True)
     # Tests: DS-SEC-001 (sip-access) [FR-SEC-002] (the certificate is a gate, not an identity: the password still counts)
     wrong = UA(a, "not the password", *cert[a])
@@ -407,8 +451,21 @@ def main() -> int:
     api.ok("PUT", f"/api/accounts/{b}/enabled", {"enabled": True})
     check("turned on again: registers with no new setup", ua_b.register() == 200)
 
+    # Tests: DS-OPS-001 (operations) [FR-OPS-005] (the operator hears when a registered phone stops registering, and when it's back)
+    time.sleep(3)  # the watch sees it registered
+    ua_b.register(expires=0)
+    msg = wait_alert(f"phone {b} hasn't been registered", 20)
+    check("a phone that stops registering is reported", msg is not None, msg or "no alert in 20 s")
+    ua_b.register()
+    msg = wait_alert(f"phone {b} is registered again", 10)
+    check("and reported again when it's back", msg is not None, msg or "no alert in 10 s")
+
     ua_a.close()
     ua_b.close()
+    return summary()
+
+
+def summary() -> int:
     print(f"\n{results.count(True)} passed, {results.count(False)} failed")
     return 0 if all(results) else 1
 

@@ -15,5 +15,5 @@ The SIP server must take accounts and allow‑lists from a web app without reloa
 
 ## Consequences
 - Asterisk's realtime schema comes from its own alembic scripts; we run them in a `dbmigrate` service and never hand‑edit those tables.
-- Asterisk's migrations use Postgres ENUMs, which affects sqlx in the management app ([management-api §5](../Design/backend/management-api.md#5-build-gotchas)).
+- Asterisk's migrations use Postgres ENUMs, which affects sqlx in the management app ([management-api §6](../Design/backend/management-api.md#6-build-gotchas)).
 - Pin the 22 LTS line and rebuild on each advisory. With mutual TLS in front ([ADR-007](ADR-007-internet-facing-mutual-tls.md)), its advisory history matters much less.

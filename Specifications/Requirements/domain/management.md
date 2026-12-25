@@ -40,7 +40,7 @@ This specification defines what a parent can do in the ChalkPhone web app. It is
 
 **[FR-MGT-005]** Removing a phone or contact stops it registering and calling within 5 s, and removes it from every allow‑list and link, including other households'.
 
-**[FR-MGT-006]** A parent can set up a contact's softphone app by scanning a QR code shown in the app *(partial: `scripts/provision.sh` does this from the command line today)*.
+**[FR-MGT-006]** A parent can set up a contact's softphone app from the web app, by scanning a QR code or opening a link on the mobile. On an internet‑facing server this sets up the WireGuard tunnel first, then the softphone ([ADR-017](../../Decisions/ADR-017-contacts-apps-over-wireguard.md)) *(partial: `scripts/provision.sh` does the LAN case from the command line today)*.
 
 ---
 
@@ -89,7 +89,7 @@ This specification defines what a parent can do in the ChalkPhone web app. It is
 ## 7. Deferred
 
 - Quiet hours and call history.
-- How an internet‑facing web app is protected beyond sign‑in (rate limits, second factor). v1 serves the home LAN only ([ADR-015](../../Decisions/ADR-015-lan-https-front-door.md)); this is decided before the hosted service opens.
+- A second factor for parents' sign‑in (passkeys most likely). The app may now be public on 443 with limits on guessing ([ADR-016](../../Decisions/ADR-016-public-web-app.md), [FR-SEC-021](security-and-privacy.md#2-exposure)); a second factor is decided before other families join.
 - Deleting a household's data from backups *(needed before other families join; see [Security and Privacy §6](security-and-privacy.md#6-deferred))*.
 - Open self sign‑up ([ADR-014](../../Decisions/ADR-014-admin-managed-households.md)).
 - Links between different servers (federation).

@@ -2,18 +2,20 @@
 
 > **Realises:** [FR-OPS-001 to FR-OPS-005](../../Requirements/domain/operations.md)
 >
-> **Status:** specified, not built.
+> **Status:** partial. Backups and the restore drill run on a test server, from scripts kept with the deploy configuration (outside this repo); no off‑server copy yet. The registration alert is built and passes the internet‑mode end‑to‑end test (§3). Provisioning (§2) isn't.
 
 ## 1. Backups
 
 | | |
 |---|---|
-| What | `pg_dump -Fc` of the whole database (app schema and Asterisk realtime tables) |
+| What | The whole database (app schema and Asterisk realtime tables) and the cluster's roles without passwords (`pg_dumpall --roles-only --no-role-passwords`). The email pepper file is kept with it, apart from the dumps |
 | When | Nightly, from a systemd timer or cron on the host |
 | Where | Off the server's disk: another machine on a LAN‑only server, object storage for an internet‑facing one |
 | Retention | 14 nightly ([FR-OPS-001](../../Requirements/domain/operations.md#1-backups)) |
 
 **Restore test** ([FR-OPS-002](../../Requirements/domain/operations.md#1-backups)): restore into a fresh Postgres container, point a scratch Asterisk at it, register a softphone, place a call. This doubles as the rehearsal for moving a server.
+
+**Roles:** roles belong to the Postgres server, not the database, so a plain `pg_dump` lacks `chalkphone_dialplan`. The migration that made it is marked as run in the restored data, so it won't run again. The web service therefore makes the role and its grants at every start if they are missing, then sets its password. A database restored without roles still works.
 
 ## 2. Rebuild
 
@@ -27,4 +29,8 @@
 
 ## 3. Monitoring
 
-**Registration alert** ([FR-OPS-005](../../Requirements/domain/operations.md#3-monitoring)): every 5 minutes, compare `pjsip show contacts` (or the `ps_contacts` view) against the previous run. A phone that was registered and has been gone for 15 minutes sends a notification *(TBD: channel; e.g. ntfy or email)*. On a burstable cloud host, also watch its CPU credit.
+**Registration alert** ([FR-OPS-005](../../Requirements/domain/operations.md#3-monitoring)): Asterisk keeps registrations in `ps_contacts` (realtime, like accounts), and the web service watches them (`monitor.rs`).
+- A phone that was registered and has had no live registration for `ALERT_AFTER_SECONDS` (default 300) is reported once; a second message says when it's back. Turned‑off phones and phones not seen registered since the service started aren't reported.
+- Each message is one plain‑text line POSTed to `ALERT_URL` (an ntfy topic or any webhook; `ALERT_TOKEN` as a bearer token if needed), naming the phone's number only ([ADR-012](../../Decisions/ADR-012-minimal-account-data.md)). It's always logged too.
+- Timing: phones register for 5 minutes and the server caps any registration at 10, so a phone that goes quiet is reported within about `ALERT_AFTER_SECONDS` + 6 minutes, 11 by default.
+- The channel and its address are deploy config. On a burstable cloud host, also watch its CPU credit.

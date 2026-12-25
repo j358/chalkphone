@@ -1,6 +1,6 @@
 //! Settings from the environment (`.env` via compose). Addresses never come from tracked files.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 
 use anyhow::{Context, bail};
 use zeroize::Zeroizing;
@@ -79,15 +79,112 @@ pub struct SipArgs {
     /// Asterisk's SIP port, as phones reach it. Unset: 5061 in internet mode, else 5060
     #[arg(long, env = "SIP_PORT")]
     pub sip_port: Option<u16>,
+    /// Internet mode: the WireGuard tunnel's private IPv4 subnet (wireguard.md §1); the server is its first address.
+    /// Unset or empty: no tunnel, and contacts' apps can't reach the server.
+    #[arg(long = "wg-subnet", env = "WG_SUBNET")]
+    pub(crate) wg_subnet_text: Option<String>,
+    /// WG_SUBNET, parsed by `resolve`.
+    #[arg(skip)]
+    pub wg_subnet: Option<Subnet>,
+    /// The name or address and port mobiles dial for the tunnel, written into their configs
+    #[arg(long, env = "WG_ENDPOINT")]
+    pub wg_endpoint: Option<String>,
+    /// Asterisk's SIP over TCP port on the tunnel address
+    #[arg(long, env = "WG_SIP_PORT", default_value_t = 5060)]
+    pub wg_sip_port: u16,
+}
+
+/// A private IPv4 subnet for the tunnel: the server is its first address, peers follow in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Subnet {
+    net: u32,
+    prefix: u8,
+}
+
+impl Subnet {
+    pub fn prefix(&self) -> u8 {
+        self.prefix
+    }
+    /// The server's tunnel address, A.
+    pub fn server(&self) -> Ipv4Addr {
+        Ipv4Addr::from(self.net + 1)
+    }
+    /// How many peers fit: every address but the network, A and broadcast.
+    pub fn capacity(&self) -> u32 {
+        (1u32 << (32 - self.prefix)) - 3
+    }
+    /// The i-th peer address (0-based), after A.
+    pub fn peer(&self, i: u32) -> Option<Ipv4Addr> {
+        (i < self.capacity()).then(|| Ipv4Addr::from(self.net + 2 + i))
+    }
+    /// Index of a peer address, if it is one.
+    pub fn index(&self, a: Ipv4Addr) -> Option<u32> {
+        let v = u32::from(a);
+        (v >= self.net + 2 && v - self.net - 2 < self.capacity()).then(|| v - self.net - 2)
+    }
+}
+
+impl std::fmt::Display for Subnet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", Ipv4Addr::from(self.net), self.prefix)
+    }
+}
+
+/// `10.77.0.0/24`: a private IPv4 network address, prefix 16 to 29.
+pub fn parse_subnet(v: &str) -> Result<Subnet, String> {
+    let (a, p) = v.trim().split_once('/').ok_or("WG_SUBNET is an IPv4 subnet like 10.77.0.0/24")?;
+    let a: Ipv4Addr = a.parse().map_err(|_| "WG_SUBNET: not an IPv4 address")?;
+    let prefix: u8 = p.parse().map_err(|_| "WG_SUBNET: bad prefix")?;
+    if !(16..=29).contains(&prefix) {
+        return Err("WG_SUBNET: the prefix is 16 to 29".into());
+    }
+    if !a.is_private() {
+        return Err("WG_SUBNET must be a private range (10/8, 172.16/12 or 192.168/16)".into());
+    }
+    let net = u32::from(a);
+    if net & ((1u32 << (32 - prefix)) - 1) != 0 {
+        return Err("WG_SUBNET: give the network address (host bits zero)".into());
+    }
+    Ok(Subnet { net, prefix })
 }
 
 impl SipArgs {
     /// The PJSIP transport written on endpoints. LAN: none, so Asterisk follows each device's registration.
-    pub fn endpoint_transport(&self) -> Option<&'static str> {
-        match self.sip_mode {
-            SipMode::Internet => Some("transport-tls"),
-            SipMode::Lan => None,
+    /// Internet: phones on mutual TLS; contacts on the tunnel when there is one (wireguard.md §4).
+    pub fn endpoint_transport(&self, kind: crate::accounts::Kind) -> Option<&'static str> {
+        match (self.sip_mode, kind, self.tunnel()) {
+            (SipMode::Lan, ..) => None,
+            (SipMode::Internet, crate::accounts::Kind::Contact, Some(_)) => Some("transport-wg"),
+            (SipMode::Internet, ..) => Some("transport-tls"),
         }
+    }
+
+    /// The endpoint's (deny, permit) source lists (wireguard.md §4): a contact only from the tunnel, a phone never
+    /// from it. None without a tunnel.
+    pub fn endpoint_acl(&self, kind: crate::accounts::Kind) -> (Option<String>, Option<String>) {
+        match (self.tunnel(), kind) {
+            (None, _) => (None, None),
+            (Some(t), crate::accounts::Kind::Contact) => (Some("0.0.0.0/0.0.0.0,::/0".into()), Some(t.to_string())),
+            (Some(t), crate::accounts::Kind::Phone) => (Some(t.to_string()), None),
+        }
+    }
+
+    /// Parses WG_SUBNET (empty means unset) and checks the tunnel settings go together.
+    pub fn resolve(&mut self) -> anyhow::Result<()> {
+        let text = self.wg_subnet_text.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        self.wg_subnet = text.map(parse_subnet).transpose().map_err(|e| anyhow::anyhow!(e))?;
+        if self.wg_endpoint.as_deref().is_some_and(|e| e.trim().is_empty()) {
+            self.wg_endpoint = None;
+        }
+        if self.tunnel().is_some() && self.wg_endpoint.is_none() {
+            bail!("WG_SUBNET is set but WG_ENDPOINT is not: contacts' tunnel configs need the address mobiles dial");
+        }
+        Ok(())
+    }
+
+    /// The tunnel's subnet, in internet mode only.
+    pub fn tunnel(&self) -> Option<&Subnet> {
+        if self.sip_mode == SipMode::Internet { self.wg_subnet.as_ref() } else { None }
     }
 
     /// SRTP (SDES) required on every endpoint.
@@ -111,7 +208,17 @@ impl SipArgs {
 
     #[cfg(test)]
     pub fn test(sip_mode: SipMode, sip_srtp: bool) -> Self {
-        SipArgs { sip_realm: "asterisk".into(), sip_mode, sip_srtp, sip_host: None, sip_port: None }
+        SipArgs {
+            sip_realm: "asterisk".into(),
+            sip_mode,
+            sip_srtp,
+            sip_host: None,
+            sip_port: None,
+            wg_subnet_text: None,
+            wg_subnet: None,
+            wg_endpoint: None,
+            wg_sip_port: 5060,
+        }
     }
 }
 
@@ -128,21 +235,21 @@ pub fn url_host(url: &str) -> Option<String> {
 
 #[derive(clap::Args, Debug, Clone)]
 pub struct CaArgs {
-    /// Directory holding the issuing CA as `scripts/pki.sh issuing` writes it: issuing.crt, issuing.key (readable
-    /// by this service only) and root.crt. Without issuing.crt there, phone certificates aren't signed.
-    #[arg(long, env = "ISSUING_CA_DIR")]
-    pub issuing_ca_dir: Option<std::path::PathBuf>,
+    /// Directory holding the phone CA as `scripts/pki.sh phone-ca` writes it: phone-ca.crt, phone-ca.key
+    /// (readable by this service only) and root.crt. Without phone-ca.crt there, phone certificates aren't signed.
+    #[arg(long, env = "PHONE_CA_DIR")]
+    pub phone_ca_dir: Option<std::path::PathBuf>,
 }
 
 impl CaArgs {
-    /// The issuing CA, or None when none is installed. A half-installed one is an error.
+    /// The phone CA, or None when none is installed. A half-installed one is an error.
     pub fn load(&self) -> anyhow::Result<Option<crate::pki::Ca>> {
-        let Some(dir) = &self.issuing_ca_dir else { return Ok(None) };
-        let (cert, key, root) = (dir.join("issuing.crt"), dir.join("issuing.key"), dir.join("root.crt"));
+        let Some(dir) = &self.phone_ca_dir else { return Ok(None) };
+        let (cert, key, root) = (dir.join("phone-ca.crt"), dir.join("phone-ca.key"), dir.join("root.crt"));
         if !cert.exists() {
             return Ok(None);
         }
-        crate::pki::Ca::load(&cert, &key, &root).map(Some).with_context(|| format!("issuing CA in {}", dir.display()))
+        crate::pki::Ca::load(&cert, &key, &root).map(Some).with_context(|| format!("phone CA in {}", dir.display()))
     }
 }
 
@@ -151,6 +258,9 @@ pub struct DialplanArgs {
     /// Password for chalkphone_dialplan, the read-only role the dialplan's lookups use (hex, 32-128 characters)
     #[arg(long, env = "DIALPLAN_DB_PASSWORD", hide_env_values = true)]
     pub dialplan_db_password: Option<String>,
+    /// Password for chalkphone_wg, the wireguard service's role (wireguard.md §3; hex, 32-128 characters)
+    #[arg(long, env = "WG_DB_PASSWORD", hide_env_values = true)]
+    pub wg_db_password: Option<String>,
 }
 
 /// Hex only, so it can sit in `ALTER ROLE ... PASSWORD '...'`, which takes no bind parameters.
@@ -176,12 +286,45 @@ mod tests {
     #[test]
     fn accounts_follow_the_mode() {
         let lan = SipArgs::test(SipMode::Lan, false);
-        assert_eq!((lan.endpoint_transport(), lan.srtp(), lan.phone_tls(), lan.phone_port()), (None, false, false, 5060));
+        let phone = crate::accounts::Kind::Phone;
+        assert_eq!((lan.endpoint_transport(phone), lan.srtp(), lan.phone_tls(), lan.phone_port()), (None, false, false, 5060));
         assert!(SipArgs::test(SipMode::Lan, true).srtp());
         let net = SipArgs::test(SipMode::Internet, false);
-        assert_eq!((net.endpoint_transport(), net.srtp(), net.phone_tls(), net.phone_port()), (Some("transport-tls"), true, true, 5061));
+        assert_eq!((net.endpoint_transport(phone), net.srtp(), net.phone_tls(), net.phone_port()), (Some("transport-tls"), true, true, 5061));
         assert_eq!(SipArgs { sip_port: Some(5070), ..net }.phone_port(), 5070);
         assert!(yes_no("maybe").is_err());
+    }
+
+    // Tests: DS-SEC-004 (wireguard) [FR-SEC-022] (contacts on the tunnel only, phones never through it)
+    #[test]
+    fn contacts_use_the_tunnel_and_phones_never_do() {
+        use crate::accounts::Kind::{Contact, Phone};
+        let t = parse_subnet("10.77.0.0/24").unwrap();
+        let net = SipArgs { wg_subnet: Some(t), ..SipArgs::test(SipMode::Internet, false) };
+        assert_eq!(net.endpoint_transport(Contact), Some("transport-wg"));
+        assert_eq!(net.endpoint_transport(Phone), Some("transport-tls"));
+        assert_eq!(net.endpoint_acl(Contact), (Some("0.0.0.0/0.0.0.0,::/0".into()), Some("10.77.0.0/24".into())));
+        assert_eq!(net.endpoint_acl(Phone), (Some("10.77.0.0/24".into()), None));
+        // A LAN server ignores WG_SUBNET; internet mode without it keeps contacts on TLS, with no lists.
+        let lan = SipArgs { wg_subnet: Some(t), ..SipArgs::test(SipMode::Lan, false) };
+        assert_eq!((lan.endpoint_transport(Contact), lan.endpoint_acl(Contact)), (None, (None, None)));
+        let bare = SipArgs::test(SipMode::Internet, false);
+        assert_eq!((bare.endpoint_transport(Contact), bare.endpoint_acl(Phone)), (Some("transport-tls"), (None, None)));
+    }
+
+    #[test]
+    fn tunnel_subnets() {
+        let t = parse_subnet("10.77.0.0/24").unwrap();
+        assert_eq!(t.server(), Ipv4Addr::new(10, 77, 0, 1));
+        assert_eq!(t.peer(0), Some(Ipv4Addr::new(10, 77, 0, 2)));
+        assert_eq!(t.capacity(), 253);
+        assert_eq!(t.peer(252), Some(Ipv4Addr::new(10, 77, 0, 254)));
+        assert_eq!(t.peer(253), None);
+        assert_eq!(t.index(Ipv4Addr::new(10, 77, 0, 9)), Some(7));
+        assert_eq!(t.index(Ipv4Addr::new(10, 77, 0, 1)), None);
+        for bad in ["10.77.0.1/24", "8.8.8.0/24", "10.77.0.0/8", "10.77.0.0/30", "10.77.0.0", "fd00::/64"] {
+            assert!(parse_subnet(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

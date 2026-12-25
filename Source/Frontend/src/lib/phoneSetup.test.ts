@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formFrom, planSetup } from './phoneSetup'
+import { bars, canJoin, csrCurve, formFrom, pick, planSetup } from './phoneSetup'
 import type { Shown } from './serial'
 
 const server = { host: '192.0.2.7', port: 5060, tls: false }
@@ -74,7 +74,44 @@ describe('planSetup', () => {
     expect(planSetup(done, formFrom(done), '2749', server, null).newCertificate).toBe(false)
   })
 
+  // Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (the phone's own SHOW also decides: no certificate, no root, or under 60 days)
+  it('gets a certificate when the phone itself lacks one or the root, even if the server recorded one', () => {
+    const net = { host: '192.0.2.7', port: 5061, tls: true }
+    const tls = { ...done, sip_tls: '1' }
+    const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString()
+    const day = (d: number) => inDays(d).slice(0, 10)
+    const plan = (s: typeof tls & { cert_not_after?: string | null; ca_set?: boolean }) => planSetup(s, formFrom(s), '2749', net, inDays(400)).newCertificate
+    expect(plan({ ...tls, cert_not_after: day(400), ca_set: true })).toBe(false)
+    expect(plan({ ...tls, cert_not_after: null, ca_set: true })).toBe(true)
+    expect(plan({ ...tls, cert_not_after: day(30), ca_set: true })).toBe(true)
+    expect(plan({ ...tls, cert_not_after: day(400), ca_set: false })).toBe(true)
+  })
+
+  // Tests: DS-SEC-002 (tls-front-door) [FR-SEC-008] (P-384 by default when the phone's firmware knows curves)
+  it('asks for a P-384 key when the firmware reports its key type, and plain CSR otherwise', () => {
+    expect(csrCurve({ ...done, key: '' })).toBe('p384')
+    expect(csrCurve({ ...done, key: 'p256' })).toBe('p384')
+    expect(csrCurve(done)).toBeUndefined()
+  })
+
   it('needs a Wi-Fi name', () => {
     expect(() => planSetup(blank, formFrom(blank), '2749', server)).toThrow(/name of the Wi‑Fi/)
+  })
+})
+
+describe('scanned networks', () => {
+  const f = { ...formFrom(blank), ssid: 'Home', wifiPass: 'typed' }
+  it('picking sets the name and whether it is open; a password typed for another network is dropped', () => {
+    expect(pick(f, { ssid: 'Cafe', rssi: -60, security: 'open' })).toMatchObject({ ssid: 'Cafe', openNetwork: true, wifiPass: '' })
+    expect(pick(f, { ssid: 'Other', rssi: -60, security: 'psk' })).toMatchObject({ ssid: 'Other', openNetwork: false, wifiPass: '' })
+    expect(pick(f, { ssid: 'Home', rssi: -60, security: 'psk' })).toMatchObject({ ssid: 'Home', openNetwork: false, wifiPass: 'typed' })
+  })
+  it('a picked network still needs its password before saving', () => {
+    expect(() => planSetup(blank, pick(f, { ssid: 'Other', rssi: -60, security: 'psk' }), '2749', server)).toThrow(/Wi‑Fi password/)
+  })
+  it('enterprise networks cannot be picked; bars follow signal strength', () => {
+    expect(canJoin({ ssid: 'W', rssi: -40, security: 'enterprise' })).toBe(false)
+    expect(canJoin({ ssid: 'W', rssi: -40, security: 'wep' })).toBe(true)
+    expect([-40, -55, -60, -67, -70, -75, -90].map(bars)).toEqual([4, 4, 3, 3, 2, 2, 1])
   })
 })

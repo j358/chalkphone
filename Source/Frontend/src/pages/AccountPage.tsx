@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
 import { PageTitle } from '@/components/AppShell'
-import { Notice, NumberTag, Spinner } from '@/components/ui/misc'
+import { Notice, NumberTag, PhoneStatus, Spinner } from '@/components/ui/misc'
 import { api, errorText } from '@/lib/api'
 import { NameEditor } from '@/components/NameEditor'
 import { useNames } from '@/lib/names'
@@ -9,6 +9,7 @@ import { words, type Kind } from '@/lib/words'
 import { NotFound } from './NotFound'
 import { AllowListPanel } from './account/AllowListPanel'
 import { HotlinePanel } from './account/HotlinePanel'
+import { AppSetupPanel } from './account/AppSetupPanel'
 import { LoginPanel } from './account/LoginPanel'
 import { SetupPanel } from './account/SetupPanel'
 import { SharePanel } from './account/SharePanel'
@@ -22,7 +23,11 @@ export function AccountPage({ kind }: { kind: Kind }) {
   const w = words[kind]
   const { name } = useNames()
   // There is no single-account call; the list is small and usually cached already.
-  const list = useQuery({ queryKey: ['accounts', kind], queryFn: () => api.accounts(kind) })
+  const list = useQuery({
+    queryKey: ['accounts', kind],
+    queryFn: () => api.accounts(kind),
+    refetchInterval: kind === 'phone' ? 5000 : false,
+  })
   const grants = useQuery({ queryKey: ['grants', number], queryFn: () => api.grants(number) })
 
   if (list.isPending) return <Spinner />
@@ -44,19 +49,25 @@ export function AccountPage({ kind }: { kind: Kind }) {
         title={<span className="break-words">{name(number) ?? w.One}</span>}
         aside={<NumberTag number={number} boxed className="text-2xl" />}
       />
+      {kind === 'phone' && (
+        <div className="-mt-3 mb-2">
+          <PhoneStatus registered={account.registered} enabled={account.enabled} />
+        </div>
+      )}
       <NameEditor number={number} className="-mt-3 mb-4" />
       <div className="grid gap-5 md:grid-cols-2 md:items-start">
         <div className="flex flex-col gap-5">
           {kind === 'phone' && <SetupPanel number={number} certNotAfter={account.cert_not_after} />}
           {kind === 'phone' && <HotlinePanel account={account} grants={grants} />}
           {kind === 'phone' && <SpeedDialsPanel phone={number} grants={grants} />}
-          {kind === 'contact' && <LoginPanel kind="contact" number={number} />}
+          {kind === 'contact' && <AppSetupPanel number={number} />}
         </div>
         <div className="flex flex-col gap-5">
           <AllowListPanel me={number} kind={kind} grants={grants} />
           <SharePanel kind={kind} number={number} />
           {/* Interim: until phone setup over USB serial (DS-PHN-005) sends the login to the phone. */}
           {kind === 'phone' && <LoginPanel kind="phone" number={number} />}
+          {kind === 'contact' && <LoginPanel kind="contact" number={number} />}
           <TurnOffPanel kind={kind} number={number} enabled={account.enabled} />
           <RemovePanel kind={kind} number={number} />
         </div>

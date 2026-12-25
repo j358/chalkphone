@@ -7,12 +7,15 @@ mod auth;
 mod config;
 mod crypto;
 mod error;
+mod guard;
 mod http;
 mod links;
+mod monitor;
 mod names;
 mod numbers;
 mod pki;
 mod session;
+mod wg;
 
 #[cfg(test)]
 mod db_tests;
@@ -38,6 +41,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)] // parsed once at start
 enum Command {
     /// Run migrations, then serve the parents' API
     Serve {
@@ -55,6 +59,8 @@ enum Command {
         site: SiteArgs,
         #[command(flatten)]
         serve: ServeArgs,
+        #[command(flatten)]
+        alert: monitor::AlertArgs,
     },
     /// Apply pending migrations to the app schema and exit
     Migrate {
@@ -179,19 +185,52 @@ fn print_households(list: &[admin::HouseholdSummary]) {
     }
 }
 
-/// Lets the dialplan's read-only role log in with the password Asterisk was given. Without it every lookup
-/// fails, and the dialplan refuses every call.
+/// What the dialplan's read-only role may read. The migration that made the role grants the same; they are
+/// granted again at every start because roles live outside the database: a database restored from a dump into
+/// a fresh server has the migration marked as run but no role and no grants (operations.md §1).
+const DIALPLAN_GRANTS: &[&str] = &[
+    "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'chalkphone_dialplan') THEN CREATE ROLE chalkphone_dialplan NOLOGIN; END IF; END $$",
+    "GRANT USAGE ON SCHEMA app TO chalkphone_dialplan",
+    "GRANT SELECT ON app.v_kind, app.v_speed_dial, app.v_hotline, app.v_is_emergency, app.v_can_call, app.v_can_receive TO chalkphone_dialplan",
+];
+
+/// The wireguard service's role (wireguard.md §3): the peer view and its two functions, nothing else.
+const WG_GRANTS: &[&str] = &[
+    "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'chalkphone_wg') THEN CREATE ROLE chalkphone_wg NOLOGIN; END IF; END $$",
+    "GRANT USAGE ON SCHEMA app TO chalkphone_wg",
+    "GRANT SELECT ON app.v_wg_peers TO chalkphone_wg",
+    "REVOKE ALL ON FUNCTION app.wg_set_server_key(text), app.wg_set_handshake(text, timestamptz) FROM PUBLIC",
+    "GRANT EXECUTE ON FUNCTION app.wg_set_server_key(text), app.wg_set_handshake(text, timestamptz) TO chalkphone_wg",
+];
+
+/// Lets the dialplan's read-only role, and the wireguard service's role when its password is set, log in with the
+/// passwords their services were given, making the roles and grants first if they are missing. Without the
+/// dialplan's, every lookup fails and the dialplan refuses every call.
 // Verifies: DS-MGT-002 (data-model) [FR-CAL-002] (the dialplan's role can log in, read-only)
-async fn enable_dialplan_login(pool: &PgPool, args: &DialplanArgs) -> anyhow::Result<()> {
-    let Some(pw) = args.dialplan_db_password.as_deref().map(str::trim) else {
-        tracing::warn!("DIALPLAN_DB_PASSWORD is not set: the dialplan can't read the allow-lists, so every call is refused");
-        return Ok(());
-    };
-    anyhow::ensure!(config::dialplan_password_ok(pw), "DIALPLAN_DB_PASSWORD must be 32-128 hex characters (openssl rand -hex 24)");
-    sqlx::query(&format!("ALTER ROLE chalkphone_dialplan WITH LOGIN PASSWORD '{pw}'"))
-        .execute(pool)
+pub(crate) async fn enable_dialplan_login(pool: &PgPool, args: &DialplanArgs) -> anyhow::Result<()> {
+    match args.dialplan_db_password.as_deref().map(str::trim) {
+        Some(pw) => enable_role(pool, "chalkphone_dialplan", "DIALPLAN_DB_PASSWORD", DIALPLAN_GRANTS, pw).await?,
+        None => tracing::warn!(
+            "DIALPLAN_DB_PASSWORD is not set: the dialplan can't read the allow-lists, so every call is refused"
+        ),
+    }
+    if let Some(pw) = args.wg_db_password.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        enable_role(pool, "chalkphone_wg", "WG_DB_PASSWORD", WG_GRANTS, pw).await?;
+    }
+    Ok(())
+}
+
+async fn enable_role(pool: &PgPool, role: &str, var: &str, grants: &[&str], pw: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(config::dialplan_password_ok(pw), "{var} must be 32-128 hex characters (openssl rand -hex 24)");
+    let mut tx = pool.begin().await?;
+    for sql in grants {
+        sqlx::query(sql).execute(&mut *tx).await.with_context(|| format!("making the {role} role and its grants"))?;
+    }
+    sqlx::query(&format!("ALTER ROLE {role} WITH LOGIN PASSWORD '{pw}'"))
+        .execute(&mut *tx)
         .await
-        .context("enabling the dialplan role")?;
+        .with_context(|| format!("enabling the {role} role"))?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -200,14 +239,22 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()))
         .with_writer(std::io::stderr)
+        // Plain text in container logs: fail2ban reads `auth failed ip=...` lines (guard.rs).
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .init();
 
     match Cli::parse().command {
-        Command::Serve { db, dialplan, pepper, sip, ca, site, serve } => {
+        Command::Serve { db, dialplan, pepper, sip, ca, site, serve, alert } => {
             let pool = connect(&db).await?;
             MIGRATOR.run(&pool).await.context("running migrations")?;
             enable_dialplan_login(&pool, &dialplan).await?;
             let mut sip = sip;
+            sip.resolve()?;
+            match sip.tunnel() {
+                Some(t) => tracing::info!(subnet = %t, server = %t.server(), "contacts' apps through the WireGuard tunnel"),
+                None if sip.phone_tls() => tracing::warn!("SIP_MODE=internet without WG_SUBNET: contacts' apps can't reach this server"),
+                None => {}
+            }
             if sip.sip_host.as_deref().is_none_or(str::is_empty) {
                 sip.sip_host = config::url_host(&site.public_url);
             }
@@ -217,10 +264,11 @@ async fn main() -> anyhow::Result<()> {
             match &ca {
                 Some(ca) => tracing::info!(expires = %ca.not_after(), "signing phone certificates"),
                 None if sip.phone_tls() => {
-                    tracing::warn!("SIP_MODE=internet but no issuing CA in ISSUING_CA_DIR: phones can't be set up")
+                    tracing::warn!("SIP_MODE=internet but no phone CA in PHONE_CA_DIR: phones can't be set up")
                 }
                 None => {}
             }
+            tokio::spawn(monitor::run(pool.clone(), alert));
             let state = http::AppState {
                 pool,
                 ca: ca.map(Arc::new),
@@ -228,10 +276,15 @@ async fn main() -> anyhow::Result<()> {
                 sip: Arc::new(sip),
                 sessions: Default::default(),
                 secure_cookie: site.public_url.starts_with("https://"),
+                guard: Default::default(),
+                public_url: site.public_url.trim_end_matches('/').into(),
             };
             let listener = tokio::net::TcpListener::bind(serve.listen).await?;
             tracing::info!(listen = %serve.listen, "serving");
-            axum::serve(listener, http::router(state, serve.static_dir.as_deref()))
+            // The peer address feeds guard.rs's limits (X-Forwarded-For only from a loopback proxy).
+            let app = http::router(state, serve.static_dir.as_deref())
+                .into_make_service_with_connect_info::<std::net::SocketAddr>();
+            axum::serve(listener, app)
                 .with_graceful_shutdown(async {
                     let _ = tokio::signal::ctrl_c().await;
                 })
