@@ -12,7 +12,7 @@ Measured facts about the retro USB‑C handsets ChalkPhone uses. These are obser
 |---|---|
 | USB ID | `001F:0B21`, firmware revision 2.00, Full‑Speed (12 Mbps) |
 | Chip | "AB13X USB Audio" (manufacturer "Generic"), likely a Bluetrum AB13x |
-| Power | Bus‑powered, declares **100 mA** max; draws about 40–60 mA from the S3's 5 V |
+| Power | Bus‑powered, declares **100 mA** max. Draws **about 20 mA idle, about 30 mA on a full‑scale ring** ([§4.2](#42-current-draw-ab13x)); an earlier estimate was 40–60 mA |
 | Interface 0 (audio control) | USB audio **1.0**. Speaker: USB stream → feature unit 2 → speaker. Mic: microphone → feature unit 5 → USB stream. **Both feature units support mute and volume.** |
 | Interface 1 (speaker) | Alt 1: 16‑bit **stereo**, **48 kHz only**. Isochronous OUT `0x03` (adaptive), max packet 384 B. **The earpiece plays only the left channel.** |
 | Interface 2 (microphone) | Alt 1: 16‑bit **mono**, **48 kHz only**. Isochronous IN `0x83` (asynchronous), max packet 208 B |
@@ -87,6 +87,19 @@ Strongest components are multiples of 16.7 Hz (a 60 ms repeat). Part scales with
 | AB13X, filtered | −64 to −65 dBFS, bursts to −33 | −25 dBFS typical at +28 dB gain (before the background ceiling) |
 | `0B23`, filtered | −78 to −79 | about −74 (gated) |
 | `0B23`, unfiltered | −81 to −82 | about −76 (gated) |
+
+### 4.2 Current draw (AB13X)
+
+Measured 2026‑12‑23 on phone 2's board supply, idle on Wi‑Fi at 14 dBm, with the `PLAY` bench command (`chalkphone_main.c`). The meter reads to the nearest 10 mA, so the handset's share is the difference of two readings, give or take 10 mA:
+
+| State | Board total | Handset |
+|---|---|---|
+| No handset | 0.13–0.14 A | — |
+| Handset idle, or a steady 1 kHz sine at −12 dBFS, earpiece volume 80% | 0.15–0.16 A | about 20 mA |
+| Ring warble at full scale with no pauses, earpiece volume 100% (the loudest the firmware plays) | 0.16–0.17 A | about 30 mA |
+
+- **Speech‑level audio** made no difference the meter could see; **the loudest ring** added about 10 mA.
+- **For an RC filter in the handset's 5 V** (against the [Wi‑Fi growl](#41-wifi-growl-ab13x)): the resistor carries only the handset's current, so its drop is about 30 mA × R at worst, e.g. 0.14 V for 4.7 Ω, 0.3 V for 10 Ω. 10 Ω with 1000 µF puts the corner (16 Hz) below the growl's 16.7 Hz fundamental. The handset still needs about 4.4–4.75 V (USB's floor), so check the connector voltage under Wi‑Fi load first. *Not yet tried.*
 
 ## 5. Getting stuck after an ESP reset
 

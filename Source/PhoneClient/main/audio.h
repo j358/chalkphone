@@ -28,5 +28,6 @@ uint32_t audio_rx_quiet_ms(void);   // in a call: time since the far end's last 
 /* Bench: send 1 kHz bursts instead of the mic and log how each comes back: through the mic (another handset's
  * earpiece beside it), or with rx, in the call's received audio (a far end that echoes). */
 void audio_test_tone(int bursts, bool rx);
+void audio_test_play(int kind);     // bench, idle only: 0 a 1 kHz sine at -12 dBFS, 1 the ring's full-scale warble; audio_idle() stops it
 void audio_call(const audio_media_t *m);    // start, or update after a re-INVITE
 void audio_key_tone(char key);      // 120 ms of the key's DTMF pair in the earpiece (0-9, *, #)

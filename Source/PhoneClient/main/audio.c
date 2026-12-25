@@ -38,7 +38,7 @@ static const char *TAG = "audio";
 #define KEY_TONE_MS     120             // keypad feedback: the key's DTMF pair, as on a real phone
 #define KEY_AMPLITUDE   3000            // per tone
 
-typedef enum { MODE_IDLE, MODE_RING, MODE_RINGBACK, MODE_BUSY, MODE_ENDED, MODE_CALL } audio_mode_t;
+typedef enum { MODE_IDLE, MODE_RING, MODE_RINGBACK, MODE_BUSY, MODE_ENDED, MODE_CALL, MODE_TEST } audio_mode_t;
 
 typedef struct {
     audio_mode_t mode;
@@ -117,6 +117,36 @@ static void warble_frame(int16_t *out, int64_t *t)
         }
     }
     *t += USB_AUDIO_FRAME;
+}
+
+static volatile int s_test_kind;        // MODE_TEST: what audio_test_play asked for
+static void send_cmd(audio_mode_t mode, const audio_media_t *m);
+
+/* Bench: a steady 1 kHz sine at -12 dBFS (speech-like loudness), or the ring's full-scale warble without the
+ * cadence's pauses, for measuring the handset's current draw. */
+static void test_frame(int16_t *out, int64_t *t)
+{
+    static float ph;
+    for (int i = 0; i < USB_AUDIO_FRAME; i++) {
+        if (s_test_kind == 0) {
+            out[i] = (int16_t)(8192 * sinf(2 * (float)M_PI * ph));
+            ph += 1000.0f / USB_AUDIO_FS;
+        } else {
+            bool hi = (*t + i) / (USB_AUDIO_FS / (2 * RING_WARBLE_HZ)) % 2;
+            out[i] = ph < 0.5f ? 32767 : -32767;
+            ph += (float)(hi ? RING_HZ_B : RING_HZ_A) / USB_AUDIO_FS;
+        }
+        if (ph >= 1) {
+            ph -= 1;
+        }
+    }
+    *t += USB_AUDIO_FRAME;
+}
+
+void audio_test_play(int kind)
+{
+    s_test_kind = kind;
+    send_cmd(MODE_TEST, NULL);
 }
 
 /* The NZ ringback tone: 400 + 450 Hz in the ring cadence. */
@@ -443,7 +473,7 @@ static void audio_task(void *arg)
                 }
                 ESP_LOGI(TAG, "Call audio %s: %s %s:%d <-> local %d, %s", fresh ? "started" : "updated",
                          media.srtp ? "SRTP" : "RTP", media.ip, media.port, s_rtp_port, codec_name(media.pt));
-            } else if (cmd.mode == MODE_RING || cmd.mode == MODE_RINGBACK || cmd.mode == MODE_BUSY ||
+            } else if (cmd.mode == MODE_RING || cmd.mode == MODE_RINGBACK || cmd.mode == MODE_BUSY || cmd.mode == MODE_TEST ||
                        cmd.mode == MODE_ENDED) {
                 ring_t = 0;
             } else if (mode == MODE_CALL) {
@@ -592,6 +622,8 @@ static void audio_task(void *arg)
             warble_frame(spk, &ring_t);
         } else if (mode == MODE_RINGBACK) {
             ring_frame(spk, &ring_t, RINGBACK_AMPLITUDE);
+        } else if (mode == MODE_TEST) {
+            test_frame(spk, &ring_t);
         } else if (mode == MODE_BUSY) {
             busy_frame(spk, &ring_t);
             if (ring_t >= (int64_t)BUSY_MS * (USB_AUDIO_FS / 1000)) {

@@ -407,6 +407,26 @@ static const char *bench(const char *cmd, const char *arg)
         } else {
             r = "ERR no call";
         }
+    } else if (strcasecmp(cmd, "PLAY") == 0) {
+        // PLAY [seconds]: the handset's current draw. A tone at the normal volume, then the ring at full volume.
+        int secs = arg[0] ? atoi(arg) : 5;
+        secs = secs < 1 ? 1 : secs > 60 ? 60 : secs;
+        if (s_call != CALL_IDLE) {
+            r = "ERR in a call";
+        } else {
+            usb_audio_set_volume(s_volume);
+            audio_test_play(0);
+            ESP_LOGI(TAG, "PLAY: 1 kHz sine at -12 dBFS, earpiece volume %d%%, %d s", s_volume, secs);
+            vTaskDelay(pdMS_TO_TICKS(secs * 1000));
+            usb_audio_set_volume(100);
+            audio_test_play(1);
+            ESP_LOGI(TAG, "PLAY: ring warble at full scale, no pauses, earpiece volume 100%%, %d s", secs);
+            vTaskDelay(pdMS_TO_TICKS(secs * 1000));
+            audio_idle();
+            usb_audio_set_volume(s_volume);
+            ESP_LOGI(TAG, "PLAY: done");
+            r = "OK";
+        }
     } else if (strcasecmp(cmd, "DROP") == 0) {
         sip_test_drop();                                    // DROP: the TLS connection fails (test builds)
         r = "OK";
