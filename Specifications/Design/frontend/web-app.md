@@ -4,7 +4,7 @@
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md)
 >
-> **Status:** partial. Built in [`Source/Frontend`](../../../Source/Frontend). Built so far: sign in, welcome, phones, the phone page and contacts; names for own and linked accounts; phone setup over USB serial; a SIP login panel on the phone page for handsets built with their login compiled in; share links (make on a phone or contact page, open and accept at `/share/<code>`) and Links. Still to come: parents (with their names and key sharing), the phone certificate in phone setup, call now and the admin pages. Phones' connection status is built (from registrations; see management-api §3).
+> **Status:** partial. Built in [`Source/Frontend`](../../../Source/Frontend). Built so far: sign in, help, welcome, phones, the phone page and contacts; names for own and linked accounts; phone setup over USB serial; a SIP login panel on the phone page for handsets built with their login compiled in; share links (make on a phone or contact page, open and accept at `/share/<code>`) and Links. Still to come: parents (with their names and key sharing), the phone certificate in phone setup, call now and the admin pages. Phones' connection status is built (from registrations; see management-api §3).
 
 Vite + React + TypeScript + shadcn/ui, built to static files that the Rust service serves. All data goes through the [management API](../backend/management-api.md); the SPA holds no secrets.
 
@@ -20,6 +20,7 @@ Vite + React + TypeScript + shadcn/ui, built to static files that the Rust servi
 | Contacts | List; add; name; remove; "Set up app": on an internet‑facing server the WireGuard tunnel first, then Linphone, each a QR code or a link to tap on the mobile, with a tick when the server sees it ([wireguard.md §7](../backend/wireguard.md#7-setup-page)); "Share" | FR-MGT-004, FR-MGT-006, FR-MGT-013 |
 | Share link | Make: pick directions, optional suggested name (put in the `#fragment`). Open: shows the offered number, directions and name; pick my account and my side; accept | FR-MGT-013 to FR-MGT-016, FR-MGT-018 |
 | Links | Linked accounts by my name or their number; rename; remove | FR-MGT-017, FR-MGT-019 |
+| Help (`/help`) | Open without signing in, so a printed card can link to it; "Help" in the top bar beside "Sign out". Which USB‑C port is which (a line drawing of the case's long edge, from its 3D model, with the sockets drawn in), setting up a phone, using it, what the status light means (as the firmware drives it, [call-controls §5](../phone-client/call-controls.md#5-status-light)), the grown‑up's app, and common problems. Sections have anchors (`#start`, `#use`, `#light`, `#app`, `#trouble`) for links from other pages | FR-PHN-019 |
 | Parents | List; invite a parent or guardian (invite secret in the `#fragment`) | FR-MGT-002 |
 
 ### 1.1 Admin pages
