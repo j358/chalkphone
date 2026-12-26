@@ -35,6 +35,7 @@ Specifications/   00-context, Requirements/, Architecture/, Design/, Decisions/,
 Source/           PhoneClient/ (ESP-IDF), Backend/ (Asterisk, compose, scripts, Api/), Database/, Frontend/
 Tests/            cross-component tests
 Tools/            serial capture, hardware spikes
+Hardware/         Case/ (the printed case's STL parts)
 ```
 
 ## Git
