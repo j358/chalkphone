@@ -34,7 +34,7 @@ Changes to `Specifications/` or this file need the owner's review. Don't merge s
 Specifications/   00-context, Requirements/, Architecture/, Design/, Decisions/, Quality/, TRACE.md
 Source/           PhoneClient/ (ESP-IDF), Backend/ (Asterisk, compose, scripts, Api/), Database/, Frontend/
 Tests/            cross-component tests
-Tools/            serial capture, hardware spikes
+Tools/            serial capture, hardware spikes, drawings/ (Help page pictures from the case)
 Hardware/         Case/ (the printed case's STL parts)
 ```
 
