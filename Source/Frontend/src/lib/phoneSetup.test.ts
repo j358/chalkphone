@@ -21,6 +21,7 @@ describe('planSetup', () => {
     expect(p.sets).toEqual([
       ['wifi_ssid', 'Home'],
       ['wifi_pass', 'pw'],
+      ['keypad', '2'],
       ['sip_host', '192.0.2.7'],
     ])
     expect(p.newPassword).toBe(true)
@@ -113,5 +114,19 @@ describe('scanned networks', () => {
     expect(canJoin({ ssid: 'W', rssi: -40, security: 'enterprise' })).toBe(false)
     expect(canJoin({ ssid: 'W', rssi: -40, security: 'wep' })).toBe(true)
     expect([-40, -55, -60, -67, -70, -75, -90].map(bars)).toEqual([4, 4, 3, 3, 2, 2, 1])
+  })
+})
+
+describe('keypad layout', () => {
+  const fresh: Shown = { wifi_pass_set: false, sip_pass_set: false, keypad: '' }
+  it('starts a phone that was never set up on layout 2, and sends it', () => {
+    expect(formFrom(fresh).keypad).toBe('2')
+    expect(planSetup(fresh, { ...formFrom(fresh), ssid: 'Home', wifiPass: 'pw' }, '2749', server).sets).toContainEqual(['keypad', '2'])
+  })
+  it('shows a set-up phone with no keypad setting as layout 0, and leaves it alone', () => {
+    const setUp = { ...fresh, wifi_ssid: 'Home', wifi_pass_set: true }
+    expect(formFrom(setUp).keypad).toBe('0')
+    expect(planSetup(setUp, formFrom(setUp), '2749', server).sets.map(([k]) => k)).not.toContain('keypad')
+    expect(planSetup(setUp, { ...formFrom(setUp), keypad: '' }, '2749', server).sets.map(([k]) => k)).not.toContain('keypad')
   })
 })

@@ -44,7 +44,8 @@ export function formFrom(shown: Shown): SetupForm {
     wifiPass: '',
     openNetwork: !!shown.wifi_ssid && !shown.wifi_pass_set,
     txDbm: shown.wifi_tx_dbm ?? '',
-    keypad: shown.keypad ?? '',
+    // The phone stores layout 0 as no setting. A phone never set up gets the current boards' layout, 2.
+    keypad: shown.keypad || (shown.wifi_ssid ? '0' : '2'),
     newLogin: false,
   }
 }
@@ -79,7 +80,8 @@ export function planSetup(
 
   // The board's own settings: sent only when the parent changed them.
   if (f.txDbm.trim() !== (shown.wifi_tx_dbm ?? '')) sets.push(['wifi_tx_dbm', f.txDbm.trim()])
-  if (f.keypad.trim() !== (shown.keypad ?? '')) sets.push(['keypad', f.keypad.trim()])
+  const keypad = f.keypad.trim() || '0'
+  if (keypad !== (shown.keypad || '0')) sets.push(['keypad', keypad])
 
   if (shown.sip_host !== server.host) sets.push(['sip_host', server.host])
   // sip_tls is sent only when it changes, so firmware without the key still works with a LAN-only server.
