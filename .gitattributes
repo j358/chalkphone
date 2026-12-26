@@ -1,3 +1,6 @@
 # Keep LF everywhere: Source/Backend is tarred to a Linux host as-is, and CRLF breaks shell scripts there.
 * text=auto eol=lf
 *.png binary
+# 3D models are binary: never touch their line endings.
+*.stl binary
+*.des binary
