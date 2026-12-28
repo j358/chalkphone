@@ -89,26 +89,31 @@ Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong t
 
 *Specified, not built ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)).*
 
-- **Where the files come from:** the web image's `firmware/<version>/`, built by CI with each release. Its `manifest.json` lists, for each mode, the files and their flash offsets, with each file's size and SHA‑256. The page fetches them from its own server only.
+- **Where the files come from:** the web image's `firmware/<firmware version>/`, built by CI with each release. Its `manifest.json` gives the firmware version and the files with their flash offsets, sizes and SHA‑256. The page fetches them from its own server only.
+- **The firmware version** is the last commit that touched `Source/PhoneClient` (or a firmware tag). CI sets ESP‑IDF's project version to it, so the phone's `SETUP` reply and the manifest agree, and a release that doesn't change the firmware offers no update. Development builds report a local or `-dirty` version and always show as different.
 - **The tool:** Espressif's `esptool-js`, pinned to one version and bundled into the app. It resets the board into the ROM bootloader over the bridge's DTR/RTS lines, the same lines that already restart the phone when the port opens ([§4](#4-browser-side)). Writes run at up to 921600 baud.
-- **What each mode writes** (offsets from `partitions.csv`):
+- **What is written.** Install and Update are the same write; only the label differs. Offsets are from `partitions.csv`:
 
-  | Region | Offset | Install | Update |
-  |---|---|---|---|
-  | Bootloader | `0x0` | ✓ | — |
-  | Partition table | `0x8000` | ✓ | — |
-  | `nvs`: settings and key | `0x9000` | erased | **never written** |
-  | `otadata`: which app slot boots | `0xF000` | initial | initial, so the board boots `ota_0` even if a later Wi‑Fi update had switched slots |
-  | `ota_0`: the app | `0x20000` | ✓ | ✓ |
-  | `ota_1`, `storage` | | untouched | untouched |
+  | Region | Offset | Written? |
+  |---|---|---|
+  | Bootloader | `0x0` | ✓, kept matched to the app across ESP‑IDF upgrades |
+  | Partition table | `0x8000` | ✓. It must keep `nvs` at `0x9000` with its size; moving it needs a new ADR |
+  | `nvs`: settings and key | `0x9000` | **never** |
+  | `otadata`: which app slot boots | `0xF000` | ✓, reset to initial, so the board boots `ota_0` even if a later Wi‑Fi update had switched slots |
+  | `phy_init` | `0x11000` | never |
+  | `ota_0`: the app | `0x20000` | ✓ |
+  | `ota_1`, `storage` | `0x420000`, `0x820000` | never |
 
-- **Choosing the mode:** the page opens the port and sends `SETUP`. A reply `OK chalkphone setup v1 <version>` means a ChalkPhone, so the page shows that version against the server's and offers **Update** when they differ. No reply means a blank board or other firmware, so it offers **Install** only.
+- **Choosing the label:** the page opens the port and sends `SETUP`.
+  - A reply `OK chalkphone setup v1 <version>` means a ChalkPhone. The page shows that version against the manifest's and offers **Update** when they differ.
+  - No reply means a blank board, other firmware, or a ChalkPhone whose app isn't starting. The page offers **Install**. Because nothing touches `nvs`, a stuck ChalkPhone keeps its settings and key.
+- **Factory reset** is separate and explicit: the page's **Erase** (`CLEAR`, [§4](#4-browser-side)), never a side effect of writing firmware.
 - **Checks:**
   - **Before writing:** the bootloader must report an ESP32‑S3 with 16 MB of flash, or nothing is written.
   - **After writing:** each region is verified against its SHA‑256.
   - **Afterwards:** the board restarts, and the page sends `SETUP` again to read the new version.
-- **Failure:** the page says what failed and offers **Try again**. The ROM bootloader is never overwritten, so a retry always works. If the bridge can't reach boot mode, the page says to hold **BOOT** while plugging in.
-- **After an install:** the phone has no settings. It blinks white, and the page goes on to setup ([§1](#1-flow)).
+- **Failure:** the page says what failed and offers **Try again**. The ROM bootloader is never overwritten, so a retry always works, even after an interrupted bootloader write. If the bridge can't reach boot mode, the page says to hold **BOOT** while plugging in.
+- **After an install:** a board with no ChalkPhone settings blinks white, and the page goes on to setup ([§1](#1-flow)). A board that had settings keeps them and connects as before.
 
 ## 6. Tests
 

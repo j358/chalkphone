@@ -656,7 +656,7 @@
     "status": "specified"
   },
   "FR-PHN-025": {
-    "title": "A firmware update keeps the phone's settings and key",
+    "title": "Installing or updating the firmware keeps the phone's settings and key; erasing is separate",
     "label": "update-keeps-settings",
     "domain": "domain/phone-device.md",
     "architecture": [
@@ -670,7 +670,7 @@
     "status": "specified"
   },
   "FR-PHN-026": {
-    "title": "Setup page shows the phone's and the server's firmware versions; firmware only from the phone's own server",
+    "title": "Setup page shows the phone's and the server's firmware versions; update offered only when the firmware changed; only from the phone's own server",
     "label": "firmware-version",
     "domain": "domain/phone-device.md",
     "architecture": [
