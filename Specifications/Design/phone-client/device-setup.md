@@ -1,8 +1,8 @@
 # Device Setup over USB Serial (DS-PHN-005)
 
-> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
+> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-PHN-024 to FR-PHN-027](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
 >
-> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md)
+> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-018 Firmware from the browser](../../Decisions/ADR-018-firmware-from-the-browser.md) (proposed)
 >
 > **Status:** partial. Protocol v1 is built on the phone (`setup.c`, `identity.c`, with `Tools/phone_setup.py` as the terminal route) and in the web app (the phone setup page, `/phones/<number>/setup`). The certificate round trip works on the bench against an internet‑mode test server; not yet tried from the setup page with a real phone.
 
@@ -85,7 +85,32 @@ Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong t
 - **Before saving,** the page sends `SETUP` again, because the session may have ended by itself while the parent typed. Leaving the page sends `ABORT` and closes the port, so the phone's log resumes at once.
 - **Erase** sends `CLEAR` after a confirm. Without Web Serial or a secure context, the page says what's needed and describes the terminal route.
 
-## 5. Tests
+## 5. Installing firmware
+
+*Specified, not built ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)).*
+
+- **Where the files come from:** the web image's `firmware/<version>/`, built by CI with each release. Its `manifest.json` lists, for each mode, the files and their flash offsets, with each file's size and SHA‑256. The page fetches them from its own server only.
+- **The tool:** Espressif's `esptool-js`, pinned to one version and bundled into the app. It resets the board into the ROM bootloader over the bridge's DTR/RTS lines, the same lines that already restart the phone when the port opens ([§4](#4-browser-side)). Writes run at up to 921600 baud.
+- **What each mode writes** (offsets from `partitions.csv`):
+
+  | Region | Offset | Install | Update |
+  |---|---|---|---|
+  | Bootloader | `0x0` | ✓ | — |
+  | Partition table | `0x8000` | ✓ | — |
+  | `nvs`: settings and key | `0x9000` | erased | **never written** |
+  | `otadata`: which app slot boots | `0xF000` | initial | initial, so the board boots `ota_0` even if a later Wi‑Fi update had switched slots |
+  | `ota_0`: the app | `0x20000` | ✓ | ✓ |
+  | `ota_1`, `storage` | | untouched | untouched |
+
+- **Choosing the mode:** the page opens the port and sends `SETUP`. A reply `OK chalkphone setup v1 <version>` means a ChalkPhone, so the page shows that version against the server's and offers **Update** when they differ. No reply means a blank board or other firmware, so it offers **Install** only.
+- **Checks:**
+  - **Before writing:** the bootloader must report an ESP32‑S3 with 16 MB of flash, or nothing is written.
+  - **After writing:** each region is verified against its SHA‑256.
+  - **Afterwards:** the board restarts, and the page sends `SETUP` again to read the new version.
+- **Failure:** the page says what failed and offers **Try again**. The ROM bootloader is never overwritten, so a retry always works. If the bridge can't reach boot mode, the page says to hold **BOOT** while plugging in.
+- **After an install:** the phone has no settings. It blinks white, and the page goes on to setup ([§1](#1-flow)).
+
+## 6. Tests
 
 - **Bench, 2026‑11‑19, phone 3 (`0B23` handset):** each `ERR` path (command before `SETUP`, unknown key, out‑of‑range number, disallowed character, bad percent‑encoding, `cert`, `CSR`, `COMMIT` with a required key missing). The log was silent while the session was open and resumed after `ABORT`. A blank phone on an image built without `secrets.h` waited for setup, was set up with `Tools/phone_setup.py`, restarted and registered. `CLEAR` returned a `secrets.h` build to its fallback.
 - **Web Serial, 2026‑11‑19:** `Tools/web_serial_setup.html`, a bench page served from `http://localhost`, connected in Chrome, rode out the restart on open, and disconnected and reconnected cleanly. It is the reference for the web app's setup page.

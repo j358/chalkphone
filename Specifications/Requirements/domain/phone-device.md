@@ -94,6 +94,14 @@ The handset has three buttons: the **phone button**, **+** and **−**.
 
 **[FR-PHN-022]** A phone without settings shows this on its light and waits for setup; it makes no attempt to connect.
 
+**[FR-PHN-024]** A parent can install the firmware on a blank board from the web app, in a desktop browser, over a USB cable, with nothing else to install ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)).
+
+**[FR-PHN-025]** Updating a phone's firmware keeps its settings and key: it needs no new setup and no new certificate.
+
+**[FR-PHN-026]** The setup page shows the phone's firmware version and the one its server offers, and offers an update when they differ. The firmware comes only from the phone's own server.
+
+**[FR-PHN-027]** An install or update that fails or is interrupted can be retried until it works; it never leaves the board unrecoverable.
+
 ---
 
 ## 8. Deferred
