@@ -1,6 +1,6 @@
 # Parent Web App (DS-MGT-003)
 
-> **Realises:** [FR-MGT-001 to FR-MGT-004, FR-MGT-006, FR-MGT-007, FR-MGT-009 to FR-MGT-019, FR-MGT-021 to FR-MGT-026](../../Requirements/domain/management.md), [FR-PHN-019](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-014, FR-SEC-018](../../Requirements/domain/security-and-privacy.md)
+> **Realises:** [FR-MGT-001 to FR-MGT-004, FR-MGT-006, FR-MGT-007, FR-MGT-009 to FR-MGT-019, FR-MGT-021 to FR-MGT-028](../../Requirements/domain/management.md), [FR-PHN-019](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-014, FR-SEC-018](../../Requirements/domain/security-and-privacy.md)
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md)
 >
@@ -22,6 +22,7 @@ Vite + React + TypeScript + shadcn/ui, built to static files that the Rust servi
 | Links | Linked accounts by my name or their number; rename; remove | FR-MGT-017, FR-MGT-019 |
 | Help (`/help`) | Open without signing in, so a printed card can link to it; "Help" in the top bar beside "Sign out". Which USB‑C port is which (a line drawing of the case's long edge, from its 3D model, with the sockets drawn in), setting up a phone, using it, what the status light means (as the firmware drives it, [call-controls §5](../phone-client/call-controls.md#5-status-light)), the grown‑up's app, and common problems. Sections have anchors (`#start`, `#use`, `#light`, `#app`, `#trouble`) for links from other pages | FR-PHN-019 |
 | Parents | List; invite a parent or guardian (invite secret in the `#fragment`) | FR-MGT-002 |
+| Your account | `/account`, linked from the top bar beside "Sign out". **Password:** current, new, new again (at least 10 characters; the two must match before it is sent); "Your names are kept. You stay signed in here; other sign‑ins end." **Sign‑in email:** "ChalkPhone doesn't keep your email address in a readable form, so it can't show it"; new address twice, then your password; no email is sent. On a wrong password, a taken address or 429, says which. Both forms clear their fields after saving | FR-MGT-027, FR-MGT-028 |
 
 ### 1.1 Admin pages
 

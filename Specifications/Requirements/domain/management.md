@@ -16,6 +16,10 @@ This specification defines what a parent can do in the ChalkPhone web app. It is
 
 **[FR-MGT-021]** A parent who has forgotten their password asks a server admin, who issues a single‑use reset link for that parent's sign‑in email. The parent sets a new password through it. The link expires after 24 h. ChalkPhone sends no email.
 
+**[FR-MGT-027]** A signed‑in parent can change their password by typing the current one and the new one twice. The household's names are kept. The parent's other sign‑ins end; this one continues.
+
+**[FR-MGT-028]** A signed‑in parent can change their sign‑in email by typing their password and the new address twice. The new address must not already sign in to this server. The parent's other sign‑ins end; this one continues. ChalkPhone can't show the current address, since it keeps only a keyed hash of it ([FR-SEC-015](security-and-privacy.md#5-personal-data)), and sends no email to either address.
+
 ### 1.1 Server admin
 
 **[FR-MGT-025]** Server admins have their own logins, separate from parents'. The first admin is created on the command line on the server. Every admin function is available both on the command line and in admin web pages.
