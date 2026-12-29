@@ -4,11 +4,12 @@
  * F1: Wi-Fi + SIP registration. F2: incoming calls with G.722 / G.711 audio.
  * Redial: a long press when idle calls back the last party (incoming or outgoing).
  *
- * Phone button (or the board's BOOT button), and the keypad's * and #:
+ * Phone button (or the board's BOOT button), and the keypad's * and # (holding * is the long press too):
  *   ringing             press: answer
  *   in a call / calling press: hang up
  *   idle, digits typed  press: dial them (one digit is a speed dial; the server decides what they mean)
- *   idle                hold the phone button 1 s: call back the last caller (busy tone if nobody yet)
+ *   idle                hold the phone button or * 1 s: call back a missed call (light blinking), else
+ *                       redial the last party (busy tone if nobody yet)
  *   After any of these, presses are ignored for 0.75 s (no accidental answer-then-hang-up).
  * Keypad digits, when idle: typed into the number (each plays its tone; forgotten after 30 s).
  * + / -: earpiece volume. While ringing, they also set the ring to that volume until the ringing stops.
@@ -343,45 +344,19 @@ static void phone_action(void)
     s_digits[0] = '\0';
 }
 
-// Verifies: DS-PHN-004 (call-controls) [FR-PHN-005, FR-PHN-008, FR-PHN-009, FR-PHN-010] (* and #, typed number, 30 s forget, ignored in calls)
-static void on_key(char key)
+/* A press of the phone button, * or #: what the long press, if one follows, checks. */
+static void phone_press(void)
 {
-    xSemaphoreTake(s_ui, portMAX_DELAY);
-    if (key == '*' || key == '#') {
-        if (s_call == CALL_IDLE) {
-            audio_key_tone(key);
-        }
-        phone_action();
-    } else if (s_call == CALL_IDLE) {
-        // Digits do nothing during a call (no DTMF yet) or while ringing.
-        int n = strlen(s_digits);
-        if (n && now_ms() - s_digit_at_ms > DIGITS_FORGET_MS) {
-            n = 0;
-        }
-        if (n < MAX_DIGITS) {
-            s_digits[n++] = key;
-            s_digits[n] = '\0';
-        }
-        s_digit_at_ms = now_ms();
-        audio_key_tone(key);
-        ESP_LOGI(TAG, "Number: %s", s_digits);
-    }
-    xSemaphoreGive(s_ui);
+    s_call_at_press = s_call;
+    s_press_dialled = false;
+    phone_action();
 }
 
-// Verifies: DS-PHN-004 (call-controls) [FR-CAL-010, FR-CAL-012, FR-PHN-006] (long-press redial, busy if none, volume steps)
-static void on_button(button_t b)
+/* The phone button or * held 1 s: call back a missed call, else redial. Caller holds s_ui. */
+// Verifies: DS-PHN-004 (call-controls) [FR-CAL-010, FR-CAL-012] (long-press redial, busy if none)
+static void long_press(void)
 {
-    static const char *names[] = { "phone", "+", "-", "phone (long)" };
-    ESP_LOGI(TAG, "Button %s (call state %d)", names[b], s_call);
-    xSemaphoreTake(s_ui, portMAX_DELAY);
-    switch (b) {
-    case BTN_PHONE:
-        s_call_at_press = s_call;
-        s_press_dialled = false;
-        phone_action();
-        break;
-    case BTN_PHONE_LONG:
+    do {
         if (s_needs_setup) {
             break;
         }
@@ -404,6 +379,50 @@ static void on_button(button_t b)
             ESP_LOGI(TAG, "Redial: nobody to call back yet");
             audio_busy();
         }
+        break;
+    } while (0);
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-PHN-005, FR-PHN-008, FR-PHN-009, FR-PHN-010] (* and #, typed number, 30 s forget, ignored in calls)
+static void on_key(char key)
+{
+    xSemaphoreTake(s_ui, portMAX_DELAY);
+    if (key == KEYPAD_LONG_STAR) {
+        long_press();                       // holding * works as holding the phone button
+    } else if (key == '*' || key == '#') {
+        if (s_call == CALL_IDLE) {
+            audio_key_tone(key);
+        }
+        phone_press();
+    } else if (s_call == CALL_IDLE) {
+        // Digits do nothing during a call (no DTMF yet) or while ringing.
+        int n = strlen(s_digits);
+        if (n && now_ms() - s_digit_at_ms > DIGITS_FORGET_MS) {
+            n = 0;
+        }
+        if (n < MAX_DIGITS) {
+            s_digits[n++] = key;
+            s_digits[n] = '\0';
+        }
+        s_digit_at_ms = now_ms();
+        audio_key_tone(key);
+        ESP_LOGI(TAG, "Number: %s", s_digits);
+    }
+    xSemaphoreGive(s_ui);
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-PHN-006] (volume steps)
+static void on_button(button_t b)
+{
+    static const char *names[] = { "phone", "+", "-", "phone (long)" };
+    ESP_LOGI(TAG, "Button %s (call state %d)", names[b], s_call);
+    xSemaphoreTake(s_ui, portMAX_DELAY);
+    switch (b) {
+    case BTN_PHONE:
+        phone_press();
+        break;
+    case BTN_PHONE_LONG:
+        long_press();
         break;
     case BTN_VOL_UP:
     case BTN_VOL_DOWN:

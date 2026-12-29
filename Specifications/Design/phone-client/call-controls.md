@@ -23,7 +23,7 @@ Typed digits are cleared after the action. `*` and `#` play their key tone when 
 
 ## 2. Long press: redial
 
-Holding the phone button 1 s calls back the last party ([FR-CAL-010](../../Requirements/domain/calling.md#34-redial)), but only when:
+Holding the phone button, or the keypad's `*`, 1 s calls back the last party ([FR-CAL-010](../../Requirements/domain/calling.md#34-redial)), but only when:
 - the press **started** while idle (holding to hang up must not redial), and
 - the call state is still idle, and
 - the short‑press part of the same press didn't just dial typed digits.
