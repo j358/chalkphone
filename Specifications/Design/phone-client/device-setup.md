@@ -2,7 +2,7 @@
 
 > **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-PHN-024 to FR-PHN-027](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
 >
-> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-018 Firmware from the browser](../../Decisions/ADR-018-firmware-from-the-browser.md) (proposed)
+> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-018 Firmware from the browser](../../Decisions/ADR-018-firmware-from-the-browser.md)
 >
 > **Status:** partial. Protocol v1 is built on the phone (`setup.c`, `identity.c`, with `Tools/phone_setup.py` as the terminal route) and in the web app (the phone setup page, `/phones/<number>/setup`). The certificate round trip works on the bench against an internet‑mode test server; not yet tried from the setup page with a real phone.
 

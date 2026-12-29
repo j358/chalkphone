@@ -1,7 +1,7 @@
 # ADR-018: Firmware Is Installed and Updated from the Browser over USB
 
 ## Status
-Proposed (2026-12-28; revised 2026-12-29 after firmware review)
+Accepted (2026-12-29; proposed 2026-12-28, revised after firmware review)
 
 ## Context
 A phone is set up from the browser over USB ([ADR-013](ADR-013-phone-setup-from-browser.md)), but getting the firmware onto the board still needs ESP‑IDF or esptool on a developer's computer. That stops anyone else from building a phone, and there's no way to update a phone already in a home. The partition table already has two app slots for over‑the‑air updates, but nothing uses them yet.
