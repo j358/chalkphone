@@ -1,4 +1,4 @@
-import type { Key, Shown } from './serial'
+import type { Key, Network, Shown } from './serial'
 
 export interface SetupForm {
   ssid: string
@@ -44,7 +44,8 @@ export function formFrom(shown: Shown): SetupForm {
     wifiPass: '',
     openNetwork: !!shown.wifi_ssid && !shown.wifi_pass_set,
     txDbm: shown.wifi_tx_dbm ?? '',
-    keypad: shown.keypad ?? '',
+    // The phone stores layout 0 as no setting. A phone never set up gets the current boards' layout, 2.
+    keypad: shown.keypad || (shown.wifi_ssid ? '0' : '2'),
     newLogin: false,
   }
 }
@@ -79,7 +80,8 @@ export function planSetup(
 
   // The board's own settings: sent only when the parent changed them.
   if (f.txDbm.trim() !== (shown.wifi_tx_dbm ?? '')) sets.push(['wifi_tx_dbm', f.txDbm.trim()])
-  if (f.keypad.trim() !== (shown.keypad ?? '')) sets.push(['keypad', f.keypad.trim()])
+  const keypad = f.keypad.trim() || '0'
+  if (keypad !== (shown.keypad || '0')) sets.push(['keypad', keypad])
 
   if (shown.sip_host !== server.host) sets.push(['sip_host', server.host])
   // sip_tls is sent only when it changes, so firmware without the key still works with a LAN-only server.
@@ -98,4 +100,19 @@ export function planSetup(
     server.tls &&
     (newPassword || left === null || left < RENEW_DAYS || onPhone === null || onPhone < RENEW_DAYS || shown.ca_set === false)
   return { sets, newPassword, newCertificate }
+}
+
+/** Signal bars, 1 to 4, from a scanned network's dBm. */
+export const bars = (rssi: number) => (rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1)
+
+/** The phone can't join WPA‑Enterprise networks (they need a username and certificate), so they can't be picked. */
+export const canJoin = (n: Network) => n.security !== 'enterprise'
+
+/**
+ * Picking a scanned network: its name, and "Open network" from how it is secured. A password typed for another
+ * network is dropped.
+ */
+export function pick(f: SetupForm, n: Network): SetupForm {
+  const open = n.security === 'open'
+  return { ...f, ssid: n.ssid, openNetwork: open, wifiPass: open || n.ssid !== f.ssid ? '' : f.wifiPass }
 }

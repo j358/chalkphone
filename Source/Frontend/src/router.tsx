@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from 'react-router'
 import { AppShell } from '@/components/AppShell'
 import { AccountPage } from '@/pages/AccountPage'
 import { AccountsPage } from '@/pages/AccountsPage'
+import { HelpPage } from '@/pages/HelpPage'
 import { LinksPage } from '@/pages/LinksPage'
 import { NotFound } from '@/pages/NotFound'
 import { PhoneSetupPage } from '@/pages/PhoneSetupPage'
@@ -11,6 +12,8 @@ import { Welcome, WelcomeCode } from '@/pages/Welcome'
 
 export const router = createBrowserRouter([
   { path: '/sign-in', element: <SignIn /> },
+  // Open without signing in, so a printed card can link to it.
+  { path: '/help', element: <HelpPage /> },
   { path: '/welcome', element: <WelcomeCode /> },
   { path: '/welcome/:code', element: <Welcome /> },
   {

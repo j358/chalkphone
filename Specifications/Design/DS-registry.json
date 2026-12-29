@@ -42,7 +42,9 @@
       "FR-PHN-017",
       "FR-PHN-018",
       "FR-SEC-008",
-      "FR-SEC-010"
+      "FR-SEC-010",
+      "FR-CAL-026",
+      "FR-CAL-027"
     ],
     "status": "implemented"
   },
@@ -66,7 +68,10 @@
       "FR-PHN-009",
       "FR-PHN-010",
       "FR-PHN-015",
-      "FR-PHN-023"
+      "FR-PHN-023",
+      "FR-CAL-026",
+      "FR-CAL-027",
+      "FR-PHN-028"
     ],
     "status": "implemented"
   },
@@ -80,6 +85,10 @@
       "FR-PHN-020",
       "FR-PHN-021",
       "FR-PHN-022",
+      "FR-PHN-024",
+      "FR-PHN-025",
+      "FR-PHN-026",
+      "FR-PHN-027",
       "FR-SEC-018",
       "FR-SEC-019"
     ],
@@ -102,7 +111,11 @@
       "FR-CAL-021",
       "FR-CAL-022",
       "FR-MGT-008",
-      "FR-CAL-024"
+      "FR-CAL-024",
+      "FR-CAL-025",
+      "FR-CAL-026",
+      "FR-CAL-027",
+      "FR-CAL-028"
     ],
     "status": "partial"
   },
@@ -154,6 +167,21 @@
     ],
     "status": "specified"
   },
+  "DS-SEC-004": {
+    "title": "Contacts' apps over WireGuard: tunnel, keys, SIP transport, Linphone settings link",
+    "label": "wireguard",
+    "design": "backend/wireguard.md",
+    "frs": [
+      "FR-MGT-006",
+      "FR-SEC-008",
+      "FR-SEC-009",
+      "FR-SEC-010",
+      "FR-SEC-012",
+      "FR-SEC-022",
+      "FR-SEC-023"
+    ],
+    "status": "partial"
+  },
   "DS-MGT-001": {
     "title": "Management API (Rust)",
     "label": "management-api",
@@ -192,7 +220,9 @@
       "FR-SEC-012",
       "FR-SEC-014",
       "FR-SEC-020",
-      "FR-SEC-021"
+      "FR-SEC-021",
+      "FR-CAL-026",
+      "FR-CAL-028"
     ],
     "status": "partial"
   },
@@ -222,7 +252,9 @@
       "FR-MGT-023",
       "FR-MGT-024",
       "FR-MGT-027",
-      "FR-MGT-028"
+      "FR-MGT-028",
+      "FR-CAL-025",
+      "FR-CAL-028"
     ],
     "status": "partial"
   },

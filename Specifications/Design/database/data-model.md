@@ -1,6 +1,6 @@
 # Data Model (DS-MGT-002)
 
-> **Realises:** [FR-CAL-002, FR-CAL-021](../../Requirements/domain/calling.md#11-closed-network), [FR-MGT-002 to FR-MGT-005, FR-MGT-007 to FR-MGT-010, FR-MGT-012 to FR-MGT-015, FR-MGT-017, FR-MGT-022 to FR-MGT-024](../../Requirements/domain/management.md)
+> **Realises:** [FR-CAL-002, FR-CAL-021](../../Requirements/domain/calling.md#11-closed-network), [FR-CAL-025, FR-CAL-028](../../Requirements/domain/calling.md#36-missed-calls), [FR-MGT-002 to FR-MGT-005, FR-MGT-007 to FR-MGT-010, FR-MGT-012 to FR-MGT-015, FR-MGT-017, FR-MGT-022 to FR-MGT-024](../../Requirements/domain/management.md)
 >
 > **Decision basis:** [ADR-011 One network per server](../../Decisions/ADR-011-one-network-per-server.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-014 Admin‑managed households](../../Decisions/ADR-014-admin-managed-households.md)
 >
@@ -43,6 +43,7 @@ Columns ending `_ct` hold names encrypted with the household key ([account-data-
 | `parent_invites` | `token_hash`, `household_id`, `wrapped_hk`, `expires_at` | HK wrapped with a key from the secret in the link's fragment |
 | `setup_tokens` | `token_hash`, `parent_id`, `purpose` (`first_login`/`reset`), `expires_at`, `created_by_admin` | Single use; 72 h first login, 24 h reset |
 | `admins` | `id`, `username` (unique), `password_hash`, `created_at` | Operator logins; no link to any household |
+| `missed_calls` | `phone_number` (PK → accounts), `caller_number`, `at` | *Specified.* The latest missed caller per phone ([FR-CAL-028](../../Requirements/domain/calling.md#36-missed-calls)). Written only through `app.note_missed(phone, caller)` and `app.clear_missed(phone, party)`, SECURITY DEFINER functions the dialplan login may run. A trigger sends `pg_notify('missed', phone_number)` on every change. Rows older than 7 days are deleted; deleting either account cascades |
 
 **Number assignment:** the server picks a random free number of the current length (starting at 4 digits) rather than the next in sequence, so numbers don't reveal how many accounts exist. When fewer than 50 % of numbers of the current length are free, it moves to the next length, up to 7, so a guessed number of any length is more likely to be unused than not. A deleted account's number stays reserved.
 

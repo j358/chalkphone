@@ -339,6 +339,72 @@
     "tests": [],
     "status": "implemented"
   },
+  "FR-CAL-025": {
+    "title": "An allowed call the phone doesn't answer (gave up, rang out, offline, busy) is a missed call; refused calls never are",
+    "label": "missed-call",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-CAL-026": {
+    "title": "The phone shows a missed call until cleared, including calls missed while offline once it reconnects",
+    "label": "missed-call-shown",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-PHN-003",
+      "DS-PHN-004",
+      "DS-CAL-001",
+      "DS-MGT-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-CAL-027": {
+    "title": "While a missed call shows, holding the phone button calls back the latest missed caller, who then becomes the redial target",
+    "label": "missed-call-back",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-PHN-003",
+      "DS-PHN-004",
+      "DS-CAL-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-CAL-028": {
+    "title": "A missed call clears on any callback attempt, an answered call with that caller, or after 7 days; only the latest is kept",
+    "label": "missed-call-clear",
+    "domain": "domain/calling.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
   "FR-PHN-001": {
     "title": "Works with a directly plugged USB-C handset, models 0B21 and 0B23",
     "label": "handset-support",
@@ -641,6 +707,74 @@
     "tests": [],
     "status": "implemented"
   },
+  "FR-PHN-024": {
+    "title": "Firmware installed on a blank board from the web app over USB, nothing to install",
+    "label": "browser-install",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient",
+      "Frontend"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-025": {
+    "title": "Installing or updating the firmware keeps the phone's settings and key; erasing is separate",
+    "label": "update-keeps-settings",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient",
+      "Frontend"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-026": {
+    "title": "Setup page shows the phone's and the server's firmware versions; update offered only when the firmware changed; only from the phone's own server",
+    "label": "firmware-version",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "Frontend",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-027": {
+    "title": "A failed or interrupted install can be retried; the board is never unrecoverable",
+    "label": "install-retry",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "Frontend"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-028": {
+    "title": "A ready phone with a missed call shows green with a short dark gap (1.8 s on, 0.2 s off)",
+    "label": "missed-call-light",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient"
+    ],
+    "design": [
+      "DS-PHN-004"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
   "FR-MGT-001": {
     "title": "Parent signs in with email and password; everything else requires a signed-in parent",
     "label": "sign-in",
@@ -724,7 +858,7 @@
     "status": "specified"
   },
   "FR-MGT-006": {
-    "title": "Contact's softphone is set up by scanning a QR code",
+    "title": "Contact's softphone is set up from the web app by QR code or link; tunnel first on an internet-facing server",
     "label": "qr-provisioning",
     "domain": "domain/management.md",
     "architecture": [
@@ -733,7 +867,8 @@
     ],
     "design": [
       "DS-MGT-001",
-      "DS-MGT-003"
+      "DS-MGT-003",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "partial"
@@ -1199,7 +1334,7 @@
     "status": "specified"
   },
   "FR-SEC-008": {
-    "title": "Internet-facing server: SIP only over TLS 1.2+ with a ChalkPhone CA client certificate",
+    "title": "Internet-facing server: SIP from the internet only over TLS 1.2+ with a phone CA client certificate; contacts' apps through the tunnel",
     "label": "mutual-tls",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
@@ -1208,20 +1343,22 @@
     ],
     "design": [
       "DS-PHN-003",
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
   },
   "FR-SEC-009": {
-    "title": "Internet-facing server: no SIP listener on port 5060",
+    "title": "Internet-facing server: no SIP on 5060 on any internet-reachable address; TCP only inside the tunnel",
     "label": "no-5060",
     "domain": "domain/security-and-privacy.md",
     "architecture": [
       "Backend/Asterisk"
     ],
     "design": [
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1249,7 +1386,8 @@
     ],
     "design": [
       "DS-PHN-003",
-      "DS-SEC-002"
+      "DS-SEC-002",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1277,7 +1415,8 @@
     ],
     "design": [
       "DS-MGT-001",
-      "DS-SEC-001"
+      "DS-SEC-001",
+      "DS-SEC-004"
     ],
     "tests": [],
     "status": "implemented"
@@ -1460,5 +1599,32 @@
     ],
     "tests": [],
     "status": "implemented"
+  },
+  "FR-SEC-022": {
+    "title": "WireGuard tunnel reaches only the ChalkPhone services on the server; contacts' accounts only through it",
+    "label": "tunnel-scope",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-SEC-004"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-SEC-023": {
+    "title": "Each contact app's tunnel key is made by the server, handed over once, never stored; closed within 5 s on removal",
+    "label": "tunnel-keys",
+    "domain": "domain/security-and-privacy.md",
+    "architecture": [
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-SEC-004"
+    ],
+    "tests": [],
+    "status": "partial"
   }
 }

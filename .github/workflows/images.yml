@@ -23,6 +23,7 @@ on:
       - Source/.dockerignore
       - Source/Backend/Api/**
       - Source/Backend/Asterisk/**
+      - Source/Backend/WireGuard/**
       - Source/Database/migrations/**
       - Source/Frontend/**
       - .github/workflows/images.yml
@@ -31,6 +32,7 @@ on:
       - Source/.dockerignore
       - Source/Backend/Api/**
       - Source/Backend/Asterisk/**
+      - Source/Backend/WireGuard/**
       - Source/Database/migrations/**
       - Source/Frontend/**
       - .github/workflows/images.yml
@@ -57,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [chalkphone-web, chalkphone-asterisk, chalkphone-dbmigrate]
+        image: [chalkphone-web, chalkphone-asterisk, chalkphone-dbmigrate, chalkphone-wireguard]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -76,6 +78,9 @@ jobs:
             context: Source/Backend/Asterisk
             file: Source/Backend/Asterisk/Dockerfile
             target: dbmigrate
+          - image: chalkphone-wireguard
+            context: Source/Backend/WireGuard
+            file: Source/Backend/WireGuard/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,7 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [chalkphone-web, chalkphone-asterisk, chalkphone-dbmigrate]
+        image: [chalkphone-web, chalkphone-asterisk, chalkphone-dbmigrate, chalkphone-wireguard]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

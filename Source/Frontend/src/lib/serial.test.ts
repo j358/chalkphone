@@ -101,4 +101,37 @@ describe('SetupSession', () => {
     const { s } = phone(() => ['ERR unknown command'])
     await expect(s.csr()).rejects.toThrow(/Certificate: the phone says: unknown command/)
   })
+
+  it('SCAN: networks strongest first with names decoded, the hidden count, stray lines skipped', async () => {
+    const { s, sent } = phone((cmd) =>
+      cmd === 'SCAN'
+        ? ['AP -48 psk Home%20Net', 'I (9) wifi: scan done', 'AP -70 open Caf%C3%A9', 'AP -81 enterprise Work', 'AP -60 wep Old', 'OK 4 2']
+        : null,
+    )
+    await expect(s.scan()).resolves.toEqual({
+      networks: [
+        { ssid: 'Home Net', rssi: -48, security: 'psk' },
+        { ssid: 'Café', rssi: -70, security: 'open' },
+        { ssid: 'Work', rssi: -81, security: 'enterprise' },
+        { ssid: 'Old', rssi: -60, security: 'wep' },
+      ],
+      hidden: 2,
+    })
+    expect(sent).toEqual(['SCAN'])
+  })
+
+  it('SCAN: firmware without it gives null, so the page falls back to typing', async () => {
+    const { s } = phone(() => ['ERR unknown command SCAN'])
+    await expect(s.scan()).resolves.toBeNull()
+  })
+
+  it('SCAN: a refusal carries the phone’s reason', async () => {
+    const { s } = phone(() => ['ERR scan: in a call'])
+    await expect(s.scan()).rejects.toThrow(/Wi‑Fi scan: the phone says: scan: in a call/)
+  })
+
+  it('SCAN: no answer within the time allowed', async () => {
+    const { s } = phone(() => ['AP -50 psk Home'])
+    await expect(s.scan(20)).rejects.toThrow(/didn’t answer SCAN/)
+  })
 })

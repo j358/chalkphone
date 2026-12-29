@@ -1,8 +1,8 @@
 # Device Setup over USB Serial (DS-PHN-005)
 
-> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
+> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-PHN-024 to FR-PHN-027](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
 >
-> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md)
+> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-018 Firmware from the browser](../../Decisions/ADR-018-firmware-from-the-browser.md)
 >
 > **Status:** partial. Protocol v1 is built on the phone (`setup.c`, `identity.c`, with `Tools/phone_setup.py` as the terminal route) and in the web app (the phone setup page, `/phones/<number>/setup`). The certificate round trip works on the bench against an internet‑mode test server; not yet tried from the setup page with a real phone.
 
@@ -34,8 +34,9 @@ Line‑based ASCII on the console UART (the board's USB‑serial bridge) at 1152
 |---|---|---|
 | `SETUP` | `OK chalkphone setup v1 <firmware version>` | Open a session, staging a copy of the stored settings. The log pauses until the session ends |
 | `SET <key> <value>` | `OK` or `ERR <reason>` | Stage one setting. The value is percent‑encoded; leaving it out clears an optional key |
-| `SHOW` | `<key> <value>` per key, then `OK` | The staged settings, percent‑encoded. Passwords show as `*` when set, never their value. Last come `cert <YYYY-MM-DD>` and `ca <YYYY-MM-DD>`, the day each stops being valid, or the bare word when there's none |
-| `CSR` | `CSR <base64 DER>` | For mutual TLS: a PKCS#10 request for the phone's key, `CN=chalkphone-<sip_user>, O=ChalkPhone`. The first `CSR` makes the P‑256 key and stores it at once; later ones reuse it. Up to a few seconds |
+| `SHOW` | `<key> <value>` per key, then `OK` | The staged settings, percent‑encoded. Passwords show as `*` when set, never their value. Last come `key p256` or `key p384` (the stored key's curve; a bare `key` when there's none), then `cert <YYYY-MM-DD>` and `ca <YYYY-MM-DD>`, the day each stops being valid, or the bare word when there's none. The `key` line's presence tells a host the firmware takes `CSR p384` |
+| `SCAN` | `AP <rssi> <open\|wep\|psk\|enterprise> <ssid>` per network, then `OK <listed> <hidden>`, or `ERR scan: <reason>` | The Wi‑Fi networks the phone can see, for the page's picker. The SSID is percent‑encoded. Strongest first, one line per SSID (its strongest), at most 20. Hidden networks are only counted. OWE counts as `open`, every enterprise variant as `enterprise`. Refused during a call (`ERR scan: in a call`); a connected phone stays connected. About 3 s, so a host allows 8 s. Firmware without it answers `ERR unknown command SCAN`, and the page falls back to a typed SSID |
+| `CSR [p256\|p384]` | `CSR <base64 DER>` | For mutual TLS: a PKCS#10 request for the phone's key, `CN=chalkphone-<sip_user>, O=ChalkPhone`, signed with the curve's hash (SHA‑256 for P‑256, SHA‑384 for P‑384). Without an argument, P‑256, so older pages keep working; the setup page asks for `p384`, the default ([tls-and-srtp §3](../backend/tls-and-srtp.md#3-pki)). The first `CSR` makes the key and stores it at once; later ones reuse it, unless they ask for the other curve, which replaces it (the old certificate then no longer matches). Under a second (P‑384: 0.4 s) |
 | `SET cert <base64 DER>` | `OK` or `ERR <reason>` | For mutual TLS: stage the signed certificate. Checked now, not at `COMMIT`: it must parse and match the phone's key (`ERR cert: does not match this phone's key`, `ERR cert: this phone has no key yet (send CSR first)`) |
 | `SET ca <base64 DER>` | `OK` or `ERR <reason>` | The ChalkPhone root, to check the server against. Must be a CA certificate |
 | `COMMIT` | `OK` then restart, or `ERR missing <key>` | Check that the required keys are set, write NVS (with the staged certificate and root), restart |
@@ -78,17 +79,49 @@ Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong t
 - The page is part of the parent web app ([web-app.md](../frontend/web-app.md)) and needs a signed‑in parent who owns the phone.
 - **Opening the port restarts the phone** (seen in Chrome on Windows with the CH343 board): Chrome raises DTR/RTS on open, and the board's USB‑serial bridge wires them to reset and boot mode. An idle phone is back in about a second; a call in progress drops, so the page warns before connecting. Right after opening, the page sets both signals low (`setSignals`), then sends `SETUP` once a second until it gets an answer, for up to 15 s, which covers a phone that restarts anyway.
 - The page sends `SETUP`, reads `SHOW` to see what's set, sends the changed keys with `SET`, then `COMMIT`. On any `ERR` it sends `ABORT` and shows the reason.
-- **What it sends** (`lib/phoneSetup.ts`): the Wi‑Fi name if changed; the Wi‑Fi password if typed (required when the name changes, unless "Open network", which clears it); `wifi_tx_dbm` and `keypad` only if the parent changed them; `sip_host` and `sip_port` if they differ from the server's (`GET /api/sip-server`: `SIP_HOST`, else `PUBLIC_URL`'s host, and `SIP_PORT`, default 5060).
+- **Picking the network:** after `SHOW`, the page sends `SCAN` (allowing 8 s) and lists the networks the phone sees, strongest first, with signal bars and how each is secured. Picking one fills the Wi‑Fi name and ticks or clears "Open network"; a password network still needs its password typed. Enterprise networks are listed but can't be picked (the phone can't join them); picking a WEP network shows a warning that it is easy to break. A note says the phone uses 2.4 GHz only, and how many hidden networks it saw, whose names must be typed. "Look again" sends `SETUP` and `SCAN` again; saving and erasing wait while a scan runs. Typing a name always works, and is all there is when the firmware has no `SCAN` (`ERR unknown command`) or the scan fails.
+- **What it sends** (`lib/phoneSetup.ts`): the Wi‑Fi name if changed; the Wi‑Fi password if typed (required when the name changes, unless "Open network", which clears it); `wifi_tx_dbm` and `keypad` only if the parent changed them, except that a phone never set up (no Wi‑Fi name) starts with keypad layout 2, the current boards' wiring, and is sent it. A set‑up phone with no keypad setting shows 0, since the phone stores layout 0 as no setting; `sip_host` and `sip_port` if they differ from the server's (`GET /api/sip-server`: `SIP_HOST`, else `PUBLIC_URL`'s host, and `SIP_PORT`, default 5060).
 - **The login:** a phone that already reports this number as `sip_user` with a password set keeps it, so changing Wi‑Fi doesn't swap passwords. Otherwise, or when the parent asks, the page issues fresh credentials (`POST /api/accounts/{number}/credentials`) just before sending them; if the save then fails, the next try issues new ones again, since the old password stopped working.
 - **Before saving,** the page sends `SETUP` again, because the session may have ended by itself while the parent typed. Leaving the page sends `ABORT` and closes the port, so the phone's log resumes at once.
 - **Erase** sends `CLEAR` after a confirm. Without Web Serial or a secure context, the page says what's needed and describes the terminal route.
 
-## 5. Tests
+## 5. Installing firmware
+
+*Specified, not built ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)).*
+
+- **Where the files come from:** the web image's `firmware/<firmware version>/`, built by CI with each release. Its `manifest.json` gives the firmware version and the files with their flash offsets, sizes and SHA‑256. The page fetches them from its own server only.
+- **The firmware version** is the last commit that touched `Source/PhoneClient` (or a firmware tag). CI sets ESP‑IDF's project version to it, so the phone's `SETUP` reply and the manifest agree, and a release that doesn't change the firmware offers no update. Development builds report a local or `-dirty` version and always show as different.
+- **The tool:** Espressif's `esptool-js`, pinned to one version and bundled into the app. It resets the board into the ROM bootloader over the bridge's DTR/RTS lines, the same lines that already restart the phone when the port opens ([§4](#4-browser-side)). Writes run at up to 921600 baud.
+- **What is written.** Install and Update are the same write; only the label differs. Offsets are from `partitions.csv`:
+
+  | Region | Offset | Written? |
+  |---|---|---|
+  | Bootloader | `0x0` | ✓, kept matched to the app across ESP‑IDF upgrades |
+  | Partition table | `0x8000` | ✓. It must keep `nvs` at `0x9000` with its size; moving it needs a new ADR |
+  | `nvs`: settings and key | `0x9000` | **never** |
+  | `otadata`: which app slot boots | `0xF000` | ✓, reset to initial, so the board boots `ota_0` even if a later Wi‑Fi update had switched slots |
+  | `phy_init` | `0x11000` | never |
+  | `ota_0`: the app | `0x20000` | ✓ |
+  | `ota_1`, `storage` | `0x420000`, `0x820000` | never |
+
+- **Choosing the label:** the page opens the port and sends `SETUP`.
+  - A reply `OK chalkphone setup v1 <version>` means a ChalkPhone. The page shows that version against the manifest's and offers **Update** when they differ.
+  - No reply means a blank board, other firmware, or a ChalkPhone whose app isn't starting. The page offers **Install**. Because nothing touches `nvs`, a stuck ChalkPhone keeps its settings and key.
+- **Factory reset** is separate and explicit: the page's **Erase** (`CLEAR`, [§4](#4-browser-side)), never a side effect of writing firmware.
+- **Checks:**
+  - **Before writing:** the bootloader must report an ESP32‑S3 with 16 MB of flash, or nothing is written.
+  - **After writing:** each region is verified against its SHA‑256.
+  - **Afterwards:** the board restarts, and the page sends `SETUP` again to read the new version.
+- **Failure:** the page says what failed and offers **Try again**. The ROM bootloader is never overwritten, so a retry always works, even after an interrupted bootloader write. If the bridge can't reach boot mode, the page says to hold **BOOT** while plugging in.
+- **After an install:** a board with no ChalkPhone settings blinks white, and the page goes on to setup ([§1](#1-flow)). A board that had settings keeps them and connects as before.
+
+## 6. Tests
 
 - **Bench, 2026‑11‑19, phone 3 (`0B23` handset):** each `ERR` path (command before `SETUP`, unknown key, out‑of‑range number, disallowed character, bad percent‑encoding, `cert`, `CSR`, `COMMIT` with a required key missing). The log was silent while the session was open and resumed after `ABORT`. A blank phone on an image built without `secrets.h` waited for setup, was set up with `Tools/phone_setup.py`, restarted and registered. `CLEAR` returned a `secrets.h` build to its fallback.
 - **Web Serial, 2026‑11‑19:** `Tools/web_serial_setup.html`, a bench page served from `http://localhost`, connected in Chrome, rode out the restart on open, and disconnected and reconnected cleanly. It is the reference for the web app's setup page.
 - **Web app, unit (`serial.test.ts`, `phoneSetup.test.ts`):** riding out a restart (boot lines skipped, `SETUP` resent); a timed‑out wait leaves no stale waiter; `SHOW` parsing and percent‑coding; `ERR` reasons; passwords masked in the trace; which keys are sent and when a new login is issued.
+- **Web app, `SCAN` (2026‑12‑24, unit tests and Playwright with a simulated phone):** networks parsed in order with names decoded and stray lines skipped; firmware without `SCAN` falls back to typing; a refusal shows the phone's reason; picking sets the name and "Open network", keeps a password typed for the same network and drops one typed for another; enterprise networks can't be picked. **Not yet tried against a real phone.**
 - **Web app, browser (2026‑11‑19, Playwright with a simulated Web Serial phone):** a blank phone set up with Wi‑Fi and a fresh login; the Wi‑Fi password appeared in no request to the server; a second visit kept the login and sent only the changed board settings; a refused value showed the phone's reason and sent `ABORT`. **Not yet tried against a real phone** (the serial port is reachable only from Chrome on Windows).
 - **Mutual TLS, 2026‑12‑22, phone 3, internet‑mode test server:** `Tools/phone_setup.py --cert-api` ran `CSR`, the server signed it, `SET cert`, `SET ca`, `COMMIT`. After the restart the phone got the time by SNTP, checked the server against the root and its IP SAN, presented its certificate, and registered (401, then 200).
-- **`Tools/phone_setup.py`** drives the protocol: `--show`, `--clear`, or any of `--ssid`, `--wifi-pass`, `--host`, `--port`, `--user`, `--sip-pass`, `--tls`, `--tx-dbm`, `--keypad`; `--cert-api URL --login EMAIL` adds the certificate steps. Passwords given without a value are prompted for.
+- **`Tools/phone_setup.py`** drives the protocol: `--show`, `--clear`, or any of `--ssid`, `--wifi-pass`, `--host`, `--port`, `--user`, `--sip-pass`, `--tls`, `--tx-dbm`, `--keypad`; `--cert-api URL --login EMAIL` adds the certificate steps, with `--curve` (`p384` by default). Passwords given without a value are prompted for.
 - **To do:** host‑side unit tests for the line parser and percent‑decoding.

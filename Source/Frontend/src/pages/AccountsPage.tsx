@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
 import { PageTitle } from '@/components/AppShell'
 import { Button } from '@/components/ui/button'
-import { Notice, NumberTag, Spinner } from '@/components/ui/misc'
+import { Notice, NumberTag, PhoneStatus, Spinner } from '@/components/ui/misc'
 import { Panel } from '@/components/ui/panel'
 import { api, errorText } from '@/lib/api'
 import { useNames } from '@/lib/names'
@@ -13,13 +13,18 @@ const FOOTER: Record<Kind, string> = {
   contact: 'A contact is a grown-up’s phone app. Each gets its own number.',
 }
 
-// Verifies: DS-MGT-003 (web-app) [FR-MGT-003, FR-MGT-004, FR-MGT-012] (list and add phones and contacts, by number)
+// Verifies: DS-MGT-003 (web-app) [FR-MGT-003, FR-MGT-004, FR-MGT-012] (list and add phones and contacts, by number; phones' connection status)
 export function AccountsPage({ kind }: { kind: Kind }) {
   const w = words[kind]
   const { name } = useNames()
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const list = useQuery({ queryKey: ['accounts', kind], queryFn: () => api.accounts(kind) })
+  // Phones' connection status updates while the page is open.
+  const list = useQuery({
+    queryKey: ['accounts', kind],
+    queryFn: () => api.accounts(kind),
+    refetchInterval: kind === 'phone' ? 5000 : false,
+  })
   const add = useMutation({
     mutationFn: () => api.addAccount(kind),
     onSuccess: (a) => {
@@ -57,7 +62,13 @@ export function AccountsPage({ kind }: { kind: Kind }) {
                 >
                   <span className="flex flex-1 flex-col">
                     <span className="font-semibold break-words">{name(a.number) ?? w.One}</span>
-                    {!a.enabled && <span className="text-[13px] text-muted-foreground">Turned off</span>}
+                    {kind === 'phone' ? (
+                      <span className="mt-1">
+                        <PhoneStatus registered={a.registered} enabled={a.enabled} />
+                      </span>
+                    ) : (
+                      !a.enabled && <span className="text-[13px] text-muted-foreground">Turned off</span>
+                    )}
                   </span>
                   <NumberTag number={a.number} boxed className="text-[17px]" />
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

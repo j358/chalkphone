@@ -2,7 +2,7 @@
 
 > **Related:** [Calling](calling.md), [Management](management.md), [Operations](operations.md)
 >
-> **Decision basis:** [ADR-006 A LAN‑only server first](../../Decisions/ADR-006-lan-only-server.md), [ADR-007 Internet‑facing servers behind mutual TLS](../../Decisions/ADR-007-internet-facing-mutual-tls.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-015 LAN HTTPS front door](../../Decisions/ADR-015-lan-https-front-door.md)
+> **Decision basis:** [ADR-006 A LAN‑only server first](../../Decisions/ADR-006-lan-only-server.md), [ADR-007 Internet‑facing servers behind mutual TLS](../../Decisions/ADR-007-internet-facing-mutual-tls.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-015 LAN HTTPS front door](../../Decisions/ADR-015-lan-https-front-door.md), [ADR-017 Contacts' apps over WireGuard](../../Decisions/ADR-017-contacts-apps-over-wireguard.md)
 
 This specification defines how ChalkPhone keeps strangers off the service, kids' calls private, and families' data to a minimum. It covers LAN‑only servers and internet‑facing ones (reachable from anywhere, possibly hosting many households). It is the authoritative reference for the Asterisk configuration, the device certificates and the management app's handling of credentials and personal data.
 
@@ -38,11 +38,15 @@ This specification defines how ChalkPhone keeps strangers off the service, kids'
 
 A cloud host shares no home network, so only the first point applies. Verified by a reachability test before any port is forwarded, and again after network changes: from the server, connections to other private addresses fail except DNS to the gateway; from another device on the network, connections to the server fail; from outside, only the forwarded ports answer.
 
-**[FR-SEC-008]** An internet‑facing server accepts SIP only over TLS 1.2 or newer, and only from devices presenting a certificate issued by the ChalkPhone CA. A connection without one fails in the TLS handshake, before any SIP is read.
+**[FR-SEC-008]** An internet‑facing server accepts SIP from the internet only over TLS 1.2 or newer, and only from devices presenting a certificate from its phone CA. A connection without one fails in the TLS handshake, before any SIP is read. Contacts' apps, which can't present one, reach SIP only through the server's WireGuard tunnel ([FR-SEC-022](#2-exposure)).
 
-**[FR-SEC-009]** An internet‑facing server does not listen for SIP on UDP or TCP port 5060.
+**[FR-SEC-009]** An internet‑facing server does not listen for SIP on UDP or TCP port 5060 on any address reachable from the internet. Inside its WireGuard tunnel it listens on TCP only.
 
 **[FR-SEC-021]** When the parents' web app is reachable from the internet, guessing is limited: after 10 failed sign‑ins or first‑login codes from one address within 15 minutes, that address is refused until the 15 minutes are up, and likewise after 10 failed sign‑ins to one account from anywhere. After 100 failures from all addresses together within 15 minutes, sign‑in and codes pause for everyone until the 15 minutes are up. Each failure and refusal is logged with the client's address and never the email, so the host can ban repeat offenders. Password checks are limited to a few at once, so a burst of sign‑ins can't exhaust the server's memory.
+
+**[FR-SEC-022]** An internet‑facing server's WireGuard tunnel reaches the ChalkPhone services on that server and nothing else. A device's tunnel carries only traffic to the server's tunnel address; through it, a device can't reach another device, any other service or network, or the internet. Only contacts' accounts are accepted through the tunnel, and contacts' accounts only through it.
+
+**[FR-SEC-023]** Each contact's app has its own tunnel key. The server makes the key pair when a parent sets the app up, hands the private key over once, and never stores it. Setting the app up again replaces the key. Removing or turning off the contact closes its tunnel within 5 s.
 
 **[FR-SEC-020]** The admin web pages are served only on their own listener, never on the parents' web address. By default that listener accepts connections only from the server itself.
 
@@ -94,6 +98,7 @@ A cloud host shares no home network, so only the first point applies. Verified b
 |---|---|
 | SIP access configuration | [Design/backend/asterisk.md](../../Design/backend/asterisk.md#3-access-control) |
 | TLS, certificates and SRTP | [Design/backend/tls-and-srtp.md](../../Design/backend/tls-and-srtp.md) |
+| Contacts' apps over WireGuard | [Design/backend/wireguard.md](../../Design/backend/wireguard.md) |
 | Deployment shapes | [Architecture/deployment.md](../../Architecture/deployment.md) |
 | Email hash and name encryption | [Design/backend/account-data-protection.md](../../Design/backend/account-data-protection.md) |
 | Phone setup over USB | [Design/phone-client/device-setup.md](../../Design/phone-client/device-setup.md) |

@@ -41,6 +41,7 @@ Settings in NVS mean one image serves every phone and a server move needs no ref
 
 - **Always the optimised build** (`CONFIG_COMPILER_OPTIMIZATION_PERF`) at 240 MHz, set in `sdkconfig.defaults`. The 48↔16 kHz round trip costs about 2.0 ms per 20 ms frame optimised, 8.9 ms at ESP‑IDF's default `-Og` at 160 MHz.
 - **Partitions** (`partitions.csv`): two 4 MB OTA slots and 7.9 MB LittleFS.
+- **Releases** (to come, [ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)): CI builds the firmware with each release and the web image carries it. CI sets ESP‑IDF's project version to the firmware version, the last commit that touched `Source/PhoneClient`, which the phone reports in its `SETUP` reply ([device-setup §5](device-setup.md#5-installing-firmware)).
 - **Wi‑Fi TX power** capped at 8 dBm by default (`CONFIG_CHALKPHONE_WIFI_TX_DBM`) to reduce mic growl ([handsets §4.1](../../Architecture/hardware/handsets.md#41-wifi-growl-ab13x)).
 
 ## 4. Debugging

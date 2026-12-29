@@ -57,10 +57,11 @@ menu "ChalkPhone"
     config CHALKPHONE_KEYPAD_BEFORE_SETUP
         int "Keypad layout for a phone that hasn't been set up yet"
         range 0 2
-        default 0
+        default 2
         help
             Only for a phone with no settings at all, so its keypad can be checked before setup (keypad.h
-            layouts). A set-up phone uses its keypad setting instead.
+            layouts). 2 is the current boards' wiring. A set-up phone uses its keypad setting instead, and
+            one set up without a keypad setting uses layout 0 (0 is stored as no setting).
 
     config CHALKPHONE_LED_GPIO
         int "On-board WS2812 RGB LED GPIO"

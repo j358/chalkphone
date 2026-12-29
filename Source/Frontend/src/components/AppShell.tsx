@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { NavLink, Outlet, useNavigate } from 'react-router'
+import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Notice } from '@/components/ui/misc'
 import { api } from '@/lib/api'
@@ -46,9 +46,17 @@ export function AppShell() {
               </NavLink>
             ))}
           </nav>
-          <Button variant="chrome" size="touch" onClick={signOut}>
-            Sign out
-          </Button>
+          <div className="flex items-center gap-1">
+            <Link
+              to="/help"
+              className="flex min-h-11 items-center px-3 text-sm font-medium text-zinc-300 no-underline hover:text-white"
+            >
+              Help
+            </Link>
+            <Button variant="chrome" size="touch" onClick={signOut}>
+              Sign out
+            </Button>
+          </div>
         </div>
       </header>
 

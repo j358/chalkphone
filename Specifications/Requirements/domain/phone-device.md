@@ -72,6 +72,8 @@ The handset has three buttons: the **phone button**, **+** and **−**.
 | Calling out | flashing cyan |
 | In a call | blue |
 
+**[FR-PHN-028]** A ready phone with a missed call ([FR-CAL-026](calling.md#36-missed-calls)) shows green with a short dark gap (1.8 s on, 0.2 s off) instead of steady green. The rhythm differs from the needs‑setup blink, so it doesn't rely on colour alone. Call states still take over the light, and a phone that isn't ready shows its connection state instead.
+
 ---
 
 ## 6. Connectivity
@@ -94,13 +96,20 @@ The handset has three buttons: the **phone button**, **+** and **−**.
 
 **[FR-PHN-022]** A phone without settings shows this on its light and waits for setup; it makes no attempt to connect.
 
+**[FR-PHN-024]** A parent can install the firmware on a blank board from the web app, in a desktop browser, over a USB cable, with nothing else to install ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)).
+
+**[FR-PHN-025]** Installing or updating a phone's firmware keeps its settings and key: it needs no new setup and no new certificate. Erasing them is a separate, explicit step.
+
+**[FR-PHN-026]** The setup page shows the phone's firmware version and the one its server offers, and offers an update only when the firmware itself has changed. The firmware comes only from the phone's own server.
+
+**[FR-PHN-027]** An install or update that fails or is interrupted can be retried until it works; it never leaves the board unrecoverable.
+
 ---
 
 ## 8. Deferred
 
 - A display (I²C OLED with caller number and status). Names never reach the phone ([FR-MGT-019](management.md#6-names)).
 - Wi‑Fi setup without a computer (soft‑AP or BLE).
-- Installing or updating firmware from the setup page (ESP Web Tools).
 - A lift (hook) sensor. The handsets have no hook switch.
 
 ## 9. Cross-References

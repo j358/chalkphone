@@ -1,6 +1,6 @@
 # Asterisk (DS-CAL-001, DS-SEC-001)
 
-> **Realises:** DS-CAL-001 dialplan: [FR-CAL-001 to FR-CAL-009](../../Requirements/domain/calling.md), [FR-CAL-021, FR-CAL-022](../../Requirements/domain/calling.md), [FR-CAL-016](../../Requirements/domain/calling.md#4-call-now), [FR-MGT-008](../../Requirements/domain/management.md#3-allow-lists-hotline-and-speed-dials). DS-SEC-001 sip-access: [FR-SEC-001, FR-SEC-002, FR-SEC-005, FR-SEC-006, FR-SEC-012](../../Requirements/domain/security-and-privacy.md)
+> **Realises:** DS-CAL-001 dialplan: [FR-CAL-001 to FR-CAL-009](../../Requirements/domain/calling.md), [FR-CAL-021, FR-CAL-022](../../Requirements/domain/calling.md), [FR-CAL-016](../../Requirements/domain/calling.md#4-call-now), [FR-CAL-025 to FR-CAL-028](../../Requirements/domain/calling.md#36-missed-calls), [FR-MGT-008](../../Requirements/domain/management.md#3-allow-lists-hotline-and-speed-dials). DS-SEC-001 sip-access: [FR-SEC-001, FR-SEC-002, FR-SEC-005, FR-SEC-006, FR-SEC-012](../../Requirements/domain/security-and-privacy.md)
 >
 > **Decision basis:** [ADR-002 Asterisk with PJSIP realtime](../../Decisions/ADR-002-asterisk-pjsip-realtime.md)
 
@@ -41,12 +41,19 @@ on any call from caller C to dialled D:
   if kind(C) is phone:
     D is 1–3 digits  → target = speed_dial(C, D)       else busy
     D == "hotline"   → target = hotline(C)             else busy
+    D == "missed"    → target = missed_caller(C)       else busy   -- FR-CAL-027 (specified)
+                       clear_missed(C, target) now, answered or not   -- FR-CAL-028
     D is 4–7 digits  → target = D
     otherwise        → busy
   else (contact)     → D is 4–7 digits → target = D    else busy
   require can_call(C, target)       else congestion 3 s        -- caller's side (FR-CAL-008)
   require can_receive(target, C)    else rejection tone 3 s    -- callee's side (FR-CAL-004)
+  CONNECTEDLINE(num) = target                                  -- sent to the phone as P-Asserted-Identity (send_pai=yes, trust_id_outbound=yes on phones)
   Dial(PJSIP/target, 30); if not answered → congestion 3 s     -- both passed (FR-CAL-021)
+  if target is a phone:                                        -- missed calls (specified)
+    DIALSTATUS is NOANSWER, CANCEL, CHANUNAVAIL or BUSY → note_missed(target, C)
+    DIALSTATUS is ANSWER → clear_missed(target, C)
+  if C is a phone and DIALSTATUS is ANSWER → clear_missed(C, target)
 ```
 
 - **Hotline:** the phone dials the literal user part `hotline` ([FR-CAL-009](../../Requirements/domain/calling.md#33-hotline)); the firmware side is still to come.
@@ -68,6 +75,20 @@ on any call from caller C to dialled D:
 - **"Call now"** ([FR-CAL-016](../../Requirements/domain/calling.md#4-call-now)): Backend/Api originates through ARI to `PJSIP/<phone>`; on answer, the channel continues into a dialplan extension that dials the contact after the same allow check as the phone dialling the contact (`can_call(phone, contact)` and `can_receive(contact, phone)`, [FR-CAL-017](../../Requirements/domain/calling.md#4-call-now)). The API checks the same pair before originating, so a refused call never rings the phone. *(Built with "call now".)*
 
 There's no trunk and no `Dial` target other than `PJSIP/<number>`, so calls never leave the service ([FR-CAL-001](../../Requirements/domain/calling.md#11-closed-network)).
+
+### 4.1 Notifications to phones
+
+*Specified, not built ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
+
+- **Phones' endpoints** get `send_pai=yes` and `trust_id_outbound=yes`, so the callee's number reaches the phone on a `missed` callback ([call-controls §2](../phone-client/call-controls.md#2-long-press-redial)).
+- **Phones' AORs** get `mailboxes=<number>-missed@chalkphone` (later `,<number>-voicemail@chalkphone`), with `aggregate_mwi=no` on phones' endpoints, so each NOTIFY names one mailbox.
+- **Modules:** `res_pjsip_mwi`, `res_mwi_external` and `res_ari_mailboxes` must load. Asterisk sends the mailbox state as an unsolicited `message-summary` NOTIFY when it changes and when the phone registers.
+- **The dialplan only writes the record** (`note_missed`, `clear_missed`, [data-model §2](../database/data-model.md#2-app-schema-app)). The web service turns it into mailbox state through ARI ([management-api](management-api.md)), and sends `x-chalkphone` notifications through `PJSIPNotify`.
+- **Verify on Asterisk 22 before building:**
+  - an unsolicited NOTIFY is sent on registration;
+  - `aggregate_mwi=no` gives one NOTIFY per mailbox, with `Message-Account`;
+  - external mailbox state survives a restart (if not, the web service's sync at start covers it);
+  - with `send_pai=yes`, a `CONNECTEDLINE` set before `Dial` reaches the calling phone as `P-Asserted-Identity` on the `18x`/`200`.
 
 ## 5. Tests
 

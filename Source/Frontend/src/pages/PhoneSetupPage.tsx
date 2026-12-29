@@ -9,8 +9,9 @@ import { Notice, NumberTag, Spinner } from '@/components/ui/misc'
 import { Panel, PanelBody } from '@/components/ui/panel'
 import { api, ApiError, errorText } from '@/lib/api'
 import { useNames } from '@/lib/names'
-import { csrCurve, formFrom, hasLogin, planSetup, type SetupForm } from '@/lib/phoneSetup'
-import { connectSerial, serialSupported, SetupError, type SerialLink, type Shown } from '@/lib/serial'
+import { bars, canJoin, csrCurve, formFrom, hasLogin, pick, planSetup, type SetupForm } from '@/lib/phoneSetup'
+import { connectSerial, serialSupported, SetupError, type Network, type ScanResult, type SerialLink, type Shown } from '@/lib/serial'
+import { cn } from '@/lib/utils'
 import { NotFound } from './NotFound'
 
 type Stage =
@@ -20,6 +21,13 @@ type Stage =
   | { k: 'saving'; version: string; shown: Shown }
   | { k: 'saved' }
   | { k: 'erased' }
+
+/** The phone's Wi‑Fi scan: none from firmware without SCAN ('unsupported'). */
+type Scan =
+  | { k: 'scanning' }
+  | { k: 'done'; result: ScanResult }
+  | { k: 'failed'; message: string }
+  | { k: 'unsupported' }
 
 function message(e: unknown) {
   if (e instanceof SetupError) return e.message.charAt(0).toUpperCase() + e.message.slice(1)
@@ -46,6 +54,7 @@ export function PhoneSetupPage() {
   const [log, setLog] = useState<string[]>([])
   // Credentials issued on this visit but not yet committed: the phone must get new ones on the next try.
   const [mustRenew, setMustRenew] = useState(false)
+  const [scan, setScan] = useState<Scan | null>(null)
 
   const trace = (line: string, dir: 'in' | 'out') => setLog((l) => [...l.slice(-199), `${dir === 'out' ? '>' : ' '} ${line}`])
 
@@ -68,10 +77,25 @@ export function PhoneSetupPage() {
       const shown = await link.current.session.show()
       setForm(formFrom(shown))
       setStage({ k: 'ready', version, shown })
+      void runScan(false)
     } catch (e) {
       setError(message(e))
       await disconnect(false)
       setStage({ k: 'idle' })
+    }
+  }
+
+  /** Asks the phone what Wi‑Fi it sees. Again means reopening the session first, as it may have timed out. */
+  async function runScan(again: boolean) {
+    const s = link.current?.session
+    if (!s) return
+    setScan({ k: 'scanning' })
+    try {
+      if (again) await s.open(3)
+      const result = await s.scan()
+      setScan(result ? { k: 'done', result } : { k: 'unsupported' })
+    } catch (e) {
+      setScan({ k: 'failed', message: message(e) })
     }
   }
 
@@ -183,6 +207,8 @@ export function PhoneSetupPage() {
                 form={form}
                 setForm={setForm}
                 mustRenew={mustRenew}
+                scan={scan}
+                onRescan={() => runScan(true)}
                 onSave={() => save(stage.version, stage.shown)}
                 onCancel={async () => {
                   await disconnect(true)
@@ -216,7 +242,7 @@ export function PhoneSetupPage() {
                   <p className="m-0 text-sm text-secondary-foreground">
                     Removes its Wi‑Fi, server and login. It restarts and waits to be set up again, by any family.
                   </p>
-                  <EraseButton onErase={erase} disabled={stage.k === 'saving'} />
+                  <EraseButton onErase={erase} disabled={stage.k === 'saving' || scan?.k === 'scanning'} />
                 </PanelBody>
               </Panel>
             )}
@@ -239,6 +265,8 @@ function SettingsPanel({
   form,
   setForm,
   mustRenew,
+  scan,
+  onRescan,
   onSave,
   onCancel,
 }: {
@@ -247,6 +275,8 @@ function SettingsPanel({
   form: SetupForm
   setForm: (f: SetupForm) => void
   mustRenew: boolean
+  scan: Scan | null
+  onRescan: () => void
   onSave: () => void
   onCancel: () => void
 }) {
@@ -254,6 +284,8 @@ function SettingsPanel({
   const { shown } = stage
   const set = (patch: Partial<SetupForm>) => setForm({ ...form, ...patch })
   const busy = stage.k === 'saving'
+  const scanning = scan?.k === 'scanning'
+  const picked = scan?.k === 'done' ? scan.result.networks.find((n) => n.ssid === form.ssid) : undefined
   const other = shown.sip_user && shown.sip_user !== number ? shown.sip_user : null
   const keepsLogin = hasLogin(shown, number) && !mustRenew
 
@@ -271,8 +303,11 @@ function SettingsPanel({
             This phone is set up as <NumberTag number={label(other)} />. Saving makes it <NumberTag number={label(number)} />.
           </Notice>
         )}
+        {scan && scan.k !== 'unsupported' && (
+          <Networks scan={scan} selected={form.ssid} disabled={busy} onPick={(n) => setForm(pick(form, n))} onRescan={onRescan} />
+        )}
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="ssid">Wi‑Fi name</Label>
+          <Label htmlFor="ssid">{scan?.k === 'done' ? 'Wi‑Fi name (or type one)' : 'Wi‑Fi name'}</Label>
           <Input id="ssid" value={form.ssid} autoComplete="off" spellCheck={false} onChange={(e) => set({ ssid: e.target.value })} />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -293,6 +328,9 @@ function SettingsPanel({
           <CheckRow checked={form.openNetwork} onChange={(on) => set({ openNetwork: on, wifiPass: '' })}>
             Open network (no password)
           </CheckRow>
+          {picked?.security === 'wep' && (
+            <Notice tone="info">This network uses WEP, an old kind of Wi‑Fi security that is easy to break. The phone can join it, but WPA2 or WPA3 on the router is safer.</Notice>
+          )}
         </div>
 
         <p className="m-0 text-sm text-secondary-foreground">
@@ -327,11 +365,96 @@ function SettingsPanel({
         </details>
 
         <div className="flex flex-wrap gap-2.5">
-          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save to phone'}</Button>
+          <Button type="submit" disabled={busy || scanning}>{busy ? 'Saving…' : 'Save to phone'}</Button>
           <Button variant="outline" disabled={busy} onClick={onCancel}>Disconnect</Button>
         </div>
       </form>
     </Panel>
+  )
+}
+
+/** The networks the phone sees, to pick from instead of typing (device-setup.md §4). */
+function Networks({
+  scan,
+  selected,
+  disabled,
+  onPick,
+  onRescan,
+}: {
+  scan: Exclude<Scan, { k: 'unsupported' }>
+  selected: string
+  disabled: boolean
+  onPick: (n: Network) => void
+  onRescan: () => void
+}) {
+  const scanning = scan.k === 'scanning'
+  return (
+    <div role="group" aria-labelledby="networks-title" className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span id="networks-title" className="text-sm font-semibold">Networks the phone can see</span>
+        <Button type="button" variant="outline" size="sm" disabled={disabled || scanning} onClick={onRescan}>
+          {scanning ? 'Looking…' : 'Look again'}
+        </Button>
+      </div>
+      {scan.k === 'scanning' && <p className="m-0 text-sm text-secondary-foreground">The phone is looking for Wi‑Fi. This takes a few seconds.</p>}
+      {scan.k === 'failed' && <Notice tone="info">{scan.message} Type the network’s name below instead.</Notice>}
+      {scan.k === 'done' && (
+        <>
+          {scan.result.networks.length === 0 ? (
+            <p className="m-0 text-sm text-secondary-foreground">The phone sees no named networks. Type the name below.</p>
+          ) : (
+            <ul className="m-0 flex max-h-72 list-none flex-col overflow-auto rounded-md border border-border p-0">
+              {scan.result.networks.map((n) => {
+                const ok = canJoin(n)
+                const on = n.ssid === selected
+                return (
+                  <li key={n.ssid} className="border-b border-border last:border-b-0">
+                    <button
+                      type="button"
+                      disabled={disabled || !ok}
+                      aria-pressed={on}
+                      onClick={() => onPick(n)}
+                      className={cn(
+                        'flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-[15px]',
+                        on && 'bg-strip font-semibold',
+                        !ok && 'cursor-default opacity-60',
+                      )}
+                    >
+                      <SignalBars rssi={n.rssi} />
+                      <span className="min-w-0 flex-1 truncate">{n.ssid}</span>
+                      <span className="shrink-0 text-[13px] text-muted-foreground">{SECURITY_TEXT[n.security]}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          <span className="text-[13px] text-muted-foreground">
+            The phone uses 2.4 GHz Wi‑Fi only, so 5 GHz‑only networks aren’t listed.
+            {scan.result.hidden > 0 &&
+              ` Plus ${scan.result.hidden} hidden network${scan.result.hidden === 1 ? '' : 's'}: to use one, type its name.`}
+          </span>
+        </>
+      )}
+    </div>
+  )
+}
+
+const SECURITY_TEXT: Record<Network['security'], string> = {
+  open: 'Open',
+  wep: 'WEP (old)',
+  psk: 'Password',
+  enterprise: 'Work login: not supported',
+}
+
+function SignalBars({ rssi }: { rssi: number }) {
+  const n = bars(rssi)
+  return (
+    <svg width="18" height="14" viewBox="0 0 18 14" role="img" aria-label={`Signal ${n} of 4`} className="shrink-0">
+      {[0, 1, 2, 3].map((i) => (
+        <rect key={i} x={i * 4.5} y={10 - i * 3.3} width="3" height={4 + i * 3.3} rx="0.5" fill="currentColor" opacity={i < n ? 1 : 0.25} />
+      ))}
+    </svg>
   )
 }
 

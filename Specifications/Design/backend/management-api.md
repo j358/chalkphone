@@ -1,6 +1,6 @@
 # Management API (DS-MGT-001)
 
-> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-028](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020, FR-SEC-021](../../Requirements/domain/security-and-privacy.md)
+> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-028](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-CAL-026, FR-CAL-028](../../Requirements/domain/calling.md#36-missed-calls), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020, FR-SEC-021](../../Requirements/domain/security-and-privacy.md)
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md), [ADR-011 One network per server](../../Decisions/ADR-011-one-network-per-server.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-014 Admin‑managed households](../../Decisions/ADR-014-admin-managed-households.md)
 >
@@ -33,6 +33,9 @@ One Rust service, one container: a binary plus the Frontend's static files. Node
 - **Generates SIP passwords** (128 random bits) and stores only their `md5` digest. The plaintext exists only in the response that hands it to a device, so phone setup and contact provisioning each issue a fresh password, which signs out the account's previous device ([FR-SEC-001](../../Requirements/domain/security-and-privacy.md#1-accounts)).
 - **Removal:** deletes the realtime rows (by trigger) and relies on Asterisk's default behaviour: realtime endpoints and auths are read on every request with no cache, so the account's next REGISTER or INVITE fails authentication and calls to it find no endpoint. The stale registration in `ps_contacts` is left to expire on its own. This keeps [FR-MGT-005](../../Requirements/domain/management.md#2-phones-contacts-and-numbers) within 5 s.
 - **Turning off** (a lost or stolen device) keeps the rows: the dialplan views refuse its calls both ways, and a trigger sets its AOR's `max_contacts` to 0 so Asterisk refuses its REGISTER. A parent can turn off their household's accounts; the admin, any account (`chalkphone account disable|enable`). Details: [tls-and-srtp §5](tls-and-srtp.md#5-disabling-an-account) ([FR-SEC-004](../../Requirements/domain/security-and-privacy.md#1-accounts)).
+- **Notifications to phones** *(specified, [ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md))*:
+  - **Missed calls:** the service `LISTEN`s on `missed` and sets each changed phone's `<number>-missed@chalkphone` mailbox through ARI (`PUT /mailboxes/{name}`, 1 new message or 0). It syncs every phone's mailbox at start, and deletes missed‑call rows older than 7 days.
+  - **`x-chalkphone` state:** sent through Asterisk's `PJSIPNotify` when it changes, and after each new registration in `ps_contacts`, which the service already reads for phone status. No key is in use yet.
 - **"Call now"** through ARI ([asterisk §4](asterisk.md#4-dialplan)), refused with an allow‑list check first ([FR-CAL-017](../../Requirements/domain/calling.md#4-call-now)).
 - **Provisioning QR codes** replace `scripts/provision.sh` ([FR-MGT-006](../../Requirements/domain/management.md#2-phones-contacts-and-numbers), [FR-SEC-012](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)).
 
@@ -50,7 +53,7 @@ Accounts are addressed by number.
 | POST | `/api/first-login/{token}` | Set the password. First login creates the household key; a reset replaces it and clears the household's names |
 | GET/POST | `/api/parents` | List parents; make an invite (the browser adds the secret to the link's fragment) |
 | POST | `/api/invites/{token}` | Accept an invite with the fragment secret and a password |
-| GET/POST | `/api/phones` | List, add phones. The list includes each phone's registration status, read from ARI `GET /endpoints/PJSIP/{number}` (`online`/`offline`) |
+| GET/POST | `/api/phones` | List, add phones. Each account in a list carries `registered`: an unexpired registration in `ps_contacts`, as the registration alert reads it. A phone that goes quiet stays registered until its registration runs out, up to 5 minutes; ARI's endpoint state (qualify every 30 s) would be quicker, and can replace it once the service uses ARI for "call now" |
 | GET/POST | `/api/contacts` | List, add contacts |
 | PATCH/DELETE | `/api/accounts/{number}` | Set hotline, remove |
 | PUT | `/api/accounts/{number}/enabled` | Turn off or on: `{"enabled": false}` ([tls-and-srtp §5](tls-and-srtp.md#5-disabling-an-account)) |
@@ -62,12 +65,16 @@ Accounts are addressed by number.
 | GET | `/api/accounts/{number}/grants` | Every party the account can see, with both sides of each pair. Across a link the other side is read‑only; within the household the web app sets both sides of a call direction together ([web-app §2](../frontend/web-app.md#2-conventions)) |
 | GET | `/api/phones/{number}/speed-dials` | List a phone's speed dials |
 | POST | `/api/phones/{number}/certificate` | Internet‑facing servers: sign the phone's certificate request |
-| POST | `/api/contacts/{number}/provisioning` | Make a time‑limited provisioning link and QR code |
+| POST | `/api/contacts/{number}/tunnel` | Internet‑facing servers: make the contact's WireGuard key pair, replacing any earlier one; returns the config once (`no-store`), and keeps only the public key ([wireguard.md §3](wireguard.md#3-keys)) |
+| POST | `/api/contacts/{number}/tunnel/conf` | The same, answered as the file `ChalkPhone-{number}.conf` (`attachment`, `no-store`), for a form post on the mobile itself |
+| GET | `/api/contacts/{number}/tunnel` | The setup page's ticks: the tunnel's address, when it was made and its latest handshake; when Linphone last fetched its settings; whether the contact is registered |
+| POST | `/api/contacts/{number}/provisioning` | Make Linphone's one‑time settings link, valid 15 minutes; returns the URL for the QR code ([wireguard.md §5](wireguard.md#5-linphones-settings-link)) |
+| GET | `/p/{token}` | No session: Linphone fetches its settings once; issues a fresh SIP password. 410 when used or expired |
 | POST | `/api/share-links` | Offer an account and its side (`can_call`, `can_receive`; at least one). Returns the code, shown once, and when it expires (7 days) |
 | GET | `/api/share-links/{token}` | What a link offers: number and directions only. Another household sees it while it's unused and unexpired; the household that accepted it can reopen it at any time ([FR-MGT-018](../../Requirements/domain/management.md#5-links-between-households)); anyone else gets 404. The offering household gets 409 `own_household` |
 | POST | `/api/share-links/{token}/accept` | Link to one of my accounts and set my side, in one transaction with the offered side, and optionally name the offered account (the name from the link's fragment, kept or edited). Once only; 409 `already_linked` if the pair is already linked |
 | GET/DELETE | `/api/links`, `/api/links/{id}` | My links, each from my side, with whether calls connect each way; remove a link (either household) |
-| GET | `/api/sip-server` | Where phones reach Asterisk, for phone setup: `host` (`SIP_HOST`, else `PUBLIC_URL`'s host; null if neither) and `port` (`SIP_PORT`, default 5060) |
+| GET | `/api/sip-server` | Where phones reach Asterisk, for phone setup: `host` (`SIP_HOST`, else `PUBLIC_URL`'s host; null if neither) and `port` (`SIP_PORT`, default 5060); `tls` for internet mode; `tunnel` when contacts' apps reach the server through WireGuard |
 | GET | `/api/names` | My household's names by number, decrypted with the session's key (`no-store`); `locked: true` and none when the session has no key |
 | PUT/DELETE | `/api/names/{number}` | Set or clear my household's name for any account I can see (my own, or linked to one of mine). 1–40 characters, trimmed, no control characters; 409 `names_locked` without the key |
 

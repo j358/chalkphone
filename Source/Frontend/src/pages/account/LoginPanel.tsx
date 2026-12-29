@@ -8,8 +8,8 @@ import type { Kind } from '@/lib/words'
 
 const WORDS = {
   contact: {
-    title: 'Set up app',
-    intro: 'Get a username and password for the grown-up’s phone app.',
+    title: 'Login for another app',
+    intro: 'For a SIP app other than Linphone: a username and password to type in by hand.',
     open: 'Show app login',
     confirm: 'Make a new login? If the app is already set up, it will stop working until you enter the new one.',
     shown: 'Shown once. Type these into the SIP app now; they aren’t kept here.',
