@@ -10,8 +10,10 @@
 # the same tag and gets its own architecture. (Emulating arm64 on x86 would take an hour per Asterisk build.)
 #
 # Tags: the commit's short SHA (what a server pins), plus `main` for the latest build of main.
-# Pull requests build both architectures but never push. Each pushed tag gets a signed build provenance
-# attestation:
+# Pull requests from this repository push short-lived test images tagged `pr-<number>-<short head SHA>`, so a
+# test server can run a PR before it merges; images-cleanup.yml deletes them when the PR closes, and any older
+# than 7 days. Pull requests from forks build both architectures but never push. Each pushed tag gets a signed
+# build provenance attestation:
 #   gh attestation verify oci://ghcr.io/<owner>/chalkphone-web:<sha> --repo <owner>/chalkphone
 # Images hold no secrets: passwords, the email pepper and TLS keys stay on the server.
 name: images
@@ -48,7 +50,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  PUSH: ${{ github.event_name != 'pull_request' }}
+  # Pushes for main and for pull requests from this repository; never for a fork's (its token can't, and its
+  # code shouldn't reach the registry).
+  PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
 jobs:
   build:
@@ -151,7 +155,7 @@ jobs:
 
   merge:
     name: ${{ matrix.image }} (tag)
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -183,13 +187,24 @@ jobs:
         id: name
         run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
 
+      # A pull request's tag names its head commit (github.sha there is GitHub's merge commit, which nobody
+      # can check out).
+      - name: Pull request tag
+        id: pr
+        if: github.event_name == 'pull_request'
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: echo "tag=pr-${NUMBER}-${HEAD::7}" >> "$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.name.outputs.ref }}
           tags: |
-            type=sha,prefix=,format=short
+            type=sha,prefix=,format=short,enable=${{ github.event_name != 'pull_request' }}
             type=raw,value=main,enable={{is_default_branch}}
+            type=raw,value=${{ steps.pr.outputs.tag }},enable=${{ github.event_name == 'pull_request' }}
 
       - name: Join both architectures into one tag
         id: index
