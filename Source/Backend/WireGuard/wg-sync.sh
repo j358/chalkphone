@@ -1,7 +1,8 @@
 #!/bin/sh
 # The wireguard service (wireguard.md §2, §3). Makes the server's key once and keeps it on its own volume,
 # brings up the tunnel interface with the server's address A, publishes the public key to the database, then
-# applies the contact peers every 2 s with `wg syncconf` and writes back their latest handshakes.
+# checks the contact peers every 2 s, applies them with `wg syncconf` when they change, and writes back their
+# latest handshakes when those change.
 # The interface is left up when the service stops, so Asterisk's transport on A keeps its address.
 set -eu
 
@@ -66,10 +67,14 @@ until printf "SELECT app.wg_set_server_key(:'key');\n" | q -v key="$PUB" >/dev/n
     sleep 5
 done
 
+# The config is rebuilt in memory each pass, but written and applied only when it changed (or the last apply
+# failed), so an idle server doesn't rewrite the file every pass. The first pass always applies, because the
+# interface may have come back without peers after a host restart.
 seen=""
+applied=""
 while :; do
     if peers="$(q -F ' ' -c "SELECT public_key, address FROM app.v_wg_peers ORDER BY address")"; then
-        {
+        conf="$(
             echo "[Interface]"
             echo "PrivateKey = $(cat "$KEY")"
             echo "ListenPort = $WG_PORT"
@@ -77,12 +82,16 @@ while :; do
                 [ -n "$pk" ] || continue
                 printf '\n[Peer]\nPublicKey = %s\nAllowedIPs = %s/32\n' "$pk" "$addr"
             done
-        } > "$CONF.new"
-        mv "$CONF.new" "$CONF"
-        if wg syncconf "$IFACE" "$CONF"; then
-            touch /run/wg-ready
-        else
-            log "wg syncconf failed"
+        )"
+        if [ "$conf" != "$applied" ]; then
+            printf '%s\n' "$conf" > "$CONF.new"
+            mv "$CONF.new" "$CONF"
+            if wg syncconf "$IFACE" "$CONF"; then
+                applied="$conf"
+                touch /run/wg-ready
+            else
+                log "wg syncconf failed"
+            fi
         fi
         # Handshakes for the setup page's tick: only those that changed since the last pass.
         hs="$(wg show "$IFACE" latest-handshakes | awk '$2 > 0')"
