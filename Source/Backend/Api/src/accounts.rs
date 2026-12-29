@@ -152,8 +152,21 @@ async fn write_realtime(
     .bind(sip.endpoint_acl(kind).1)
     .execute(&mut **tx)
     .await?;
+    if kind == Kind::Phone {
+        sqlx::query(&format!("UPDATE public.ps_endpoints SET {PHONE_NOTIFY_SET} WHERE id = $1"))
+            .bind(number)
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
+
+/// A phone's endpoint settings for notifications (asterisk.md §4.1): its missed-call mailbox, sent unsolicited
+/// one mailbox per NOTIFY with `Message-Account: sip:<number>-missed@…` (from voicemail_extension; Asterisk sends
+/// none without it, and the phone ignores such a NOTIFY), and the callee's number in P-Asserted-Identity on its calls (call-controls §2).
+// Verifies: DS-CAL-001 (dialplan) [FR-CAL-026, FR-CAL-027] (phones get their missed-call mailbox and the callee's number)
+const PHONE_NOTIFY_SET: &str = "mailboxes = id || '-missed@chalkphone', voicemail_extension = id || '-missed',
+                                 aggregate_mwi = 'no', send_pai = 'yes', trust_id_outbound = 'yes'";
 
 /// Brings every account's endpoint into line with the server's mode and tunnel, so a change needs only a
 /// restart (tls-and-srtp §1, wireguard.md §4). Returns how many endpoints changed.
@@ -180,6 +193,16 @@ pub async fn sync_endpoints(pool: &PgPool, sip: &SipArgs) -> sqlx::Result<u64> {
         .await?;
         changed += n.rows_affected();
     }
+    let n = sqlx::query(&format!(
+        "UPDATE public.ps_endpoints SET {PHONE_NOTIFY_SET}
+          WHERE id IN (SELECT number FROM app.accounts WHERE kind = 'phone')
+            AND (mailboxes IS DISTINCT FROM id || '-missed@chalkphone' OR voicemail_extension IS DISTINCT FROM id || '-missed'
+                 OR aggregate_mwi IS DISTINCT FROM 'no'
+                 OR send_pai IS DISTINCT FROM 'yes' OR trust_id_outbound IS DISTINCT FROM 'yes')"
+    ))
+    .execute(pool)
+    .await?;
+    changed += n.rows_affected();
     Ok(changed)
 }
 

@@ -22,6 +22,7 @@ RUN ./configure --with-pjproject-bundled --with-jansson-bundled=no --libdir=/usr
     && menuselect/menuselect \
         --disable BUILD_NATIVE \
         --disable-category MENUSELECT_CHANNELS --enable chan_pjsip --enable chan_bridge_media \
+        --enable res_mwi_external --enable res_ari_mailboxes \
         --disable-category MENUSELECT_CDR --disable-category MENUSELECT_CEL \
         menuselect.makeopts \
     && make -j"$(nproc)" \

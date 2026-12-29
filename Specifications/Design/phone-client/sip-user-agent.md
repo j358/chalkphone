@@ -43,7 +43,7 @@ Call states: `IDLE`, `RINGING` (incoming), `CALLING` (outgoing, far end not ring
 **Outgoing:**
 1. INVITE with an SDP offer: G.722, PCMU, PCMA, `ptime:20`. No `telephone-event`, because the phone doesn't send DTMF.
 2. 401/407 → ACK, resend with digest auth.
-3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `200` (or the `18x` if no `200` comes) and saves it as the redial target; with none, the old target stays ([call-controls §2](call-controls.md#2-long-press-redial); *specified*).
+3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `200` (or the `18x` if no `200` comes) and saves it as the redial target; with none, the old target stays ([call-controls §2](call-controls.md#2-long-press-redial)).
 4. `200` → ACK, `ACTIVE`.
 5. A final failure (4xx/5xx/6xx) → ACK, `IDLE` with the status; the UI plays the busy tone ([FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress)).
 6. Abandon before answer → CANCEL ([FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress)). A late `200` to a cancelled INVITE is ACKed and BYEd.
@@ -82,7 +82,7 @@ For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-faci
 
 ## 5. Notifications from the server
 
-*Specified, not built ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
+*Built and tested on a phone against the live server, 2026‑12‑30 ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
 
 - **A NOTIFY is handled like OPTIONS:** answered statelessly in the request switch, with no transaction kept. Handling is idempotent, so a retransmission over UDP just gets another `200`. `Allow` gains `NOTIFY`.
 - **Accept it only from the phone's own server, addressed to the phone.** Otherwise answer `403` and change nothing.
@@ -91,7 +91,7 @@ For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-faci
   - **Addressed to the phone** means the user part of the Request‑URI or `To` is the phone's number. The host is a private address, so only the user part is checked.
 - **Body:** at most 512 bytes, or `413` and nothing changes.
 - **No `Event` header:** `400` (RFC 6665).
-- **`Event: message-summary`** (RFC 3842): read `Messages-Waiting` and `Message-Account`, then answer `200`. The mailbox's suffix says what it is:
+- **`Event: message-summary`** (RFC 3842): read `Messages-Waiting` and `Message-Account` (a URI such as `sip:<number>-missed@<server>`, [asterisk §4.1](../backend/asterisk.md#41-notifications-to-phones)), then answer `200`. A NOTIFY without `Message-Account` is ignored. The user part of the account says which mailbox it is:
   - `<number>-missed`: the missed‑call flag ([call-controls §2](call-controls.md#2-long-press-redial)).
   - `<number>-voicemail`: allocated, ignored until voicemail exists.
 - **`Event: x-chalkphone`:** a `text/plain` body of `key: value` lines, led by `v: 1`, then `200`. A body with any other `v` still gets `200` but is ignored, so a newer server never sees errors from older phones. Each NOTIFY is a full snapshot. Unknown keys are ignored. The allocated keys (`quiet`, `set.<setting>`, `firmware`) are ignored until their features exist. A `set.` key outside the allow‑list is ignored, and a secret is never accepted.

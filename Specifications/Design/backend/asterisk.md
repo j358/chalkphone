@@ -41,7 +41,7 @@ on any call from caller C to dialled D:
   if kind(C) is phone:
     D is 1–3 digits  → target = speed_dial(C, D)       else busy
     D == "hotline"   → target = hotline(C)             else busy
-    D == "missed"    → target = missed_caller(C)       else busy   -- FR-CAL-027 (specified)
+    D == "missed"    → target = missed_caller(C)       else busy   -- FR-CAL-027
                        clear_missed(C, target) now, answered or not   -- FR-CAL-028
     D is 4–7 digits  → target = D
     otherwise        → busy
@@ -50,7 +50,7 @@ on any call from caller C to dialled D:
   require can_receive(target, C)    else rejection tone 3 s    -- callee's side (FR-CAL-004)
   CONNECTEDLINE(num) = target                                  -- sent to the phone as P-Asserted-Identity (send_pai=yes, trust_id_outbound=yes on phones)
   Dial(PJSIP/target, 30); if not answered → congestion 3 s     -- both passed (FR-CAL-021)
-  if target is a phone:                                        -- missed calls (specified)
+  if target is a phone:                                        -- missed calls (in a hangup handler, §4.1)
     DIALSTATUS is NOANSWER, CANCEL, CHANUNAVAIL or BUSY → note_missed(target, C)
     DIALSTATUS is ANSWER → clear_missed(target, C)
   if C is a phone and DIALSTATUS is ANSWER → clear_missed(C, target)
@@ -78,17 +78,19 @@ There's no trunk and no `Dial` target other than `PJSIP/<number>`, so calls neve
 
 ### 4.1 Notifications to phones
 
-*Specified, not built ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
+*Built; end-to-end test passes, and tested on a phone against the live server, 2026‑12‑30 ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
 
-- **Phones' endpoints** get `send_pai=yes` and `trust_id_outbound=yes`, so the callee's number reaches the phone on a `missed` callback ([call-controls §2](../phone-client/call-controls.md#2-long-press-redial)).
-- **Phones' AORs** get `mailboxes=<number>-missed@chalkphone` (later `,<number>-voicemail@chalkphone`), with `aggregate_mwi=no` on phones' endpoints, so each NOTIFY names one mailbox.
-- **Modules:** `res_pjsip_mwi`, `res_mwi_external` and `res_ari_mailboxes` must load. Asterisk sends the mailbox state as an unsolicited `message-summary` NOTIFY when it changes and when the phone registers.
-- **The dialplan only writes the record** (`note_missed`, `clear_missed`, [data-model §2](../database/data-model.md#2-app-schema-app)). The web service turns it into mailbox state through ARI ([management-api](management-api.md)), and sends `x-chalkphone` notifications through `PJSIPNotify`.
-- **Verify on Asterisk 22 before building:**
-  - an unsolicited NOTIFY is sent on registration;
-  - `aggregate_mwi=no` gives one NOTIFY per mailbox, with `Message-Account`;
-  - external mailbox state survives a restart (if not, the web service's sync at start covers it);
-  - with `send_pai=yes`, a `CONNECTEDLINE` set before `Dial` reaches the calling phone as `P-Asserted-Identity` on the `18x`/`200`.
+- **Phones' endpoints**, set when a phone is added and again at each start (`accounts.rs`):
+  - `mailboxes=<number>-missed@chalkphone` and `aggregate_mwi=no`, so Asterisk sends each mailbox in its own unsolicited NOTIFY. This happens when the mailbox changes, and when the phone registers.
+  - `voicemail_extension=<number>-missed`. Without it Asterisk leaves out `Message-Account`, and the phone ignores a NOTIFY without one. With it, the header reads `sip:<number>-missed@…`.
+  - `send_pai=yes` and `trust_id_outbound=yes`, so the callee's number reaches the phone on a `missed` callback ([call-controls §2](../phone-client/call-controls.md#2-long-press-redial)).
+  - `mailboxes` is 40 characters at most in the realtime schema. A second mailbox (voicemail) won't fit beside the first without widening it.
+- **Mailbox state:** `res_mwi_external`, with `res_ari_mailboxes` for ARI's `/mailboxes`. Both are off by default in Asterisk's build, so the image enables them. It keeps counts in astdb, on the `asterisk-data` volume, and re‑posts them at start. `app_voicemail` stays unloaded, because both register as the voicemail provider.
+- **ARI:** on 127.0.0.1:`ARI_PORT` (default 8088) only, user `chalkphone`, with `ARI_PASSWORD` shared with the web service ([FR-SEC-005](../../Requirements/domain/security-and-privacy.md)). The entrypoint writes `http.conf` and `ari.conf` only when the password is set. Without it ARI stays off and phones get no missed‑call light.
+- **The dialplan only writes the record**, through `app.note_missed`, `app.clear_missed` and `app.take_missed` ([data-model §2](../database/data-model.md#2-app-schema-app)).
+  - **Bookkeeping in a hangup handler:** it runs in `chalk-missed`, pushed just before `Dial`, because a caller who gives up never returns from `Dial`.
+  - **The light:** the web service turns each change into mailbox state through ARI ([management-api](management-api.md)).
+- **`x-chalkphone`** isn't sent yet: no key is in use.
 
 ## 5. Tests
 
