@@ -66,7 +66,7 @@ The phone sends the digits exactly as typed. The service decides what they mean 
 
 ### 3.4 Redial
 
-**[FR-CAL-010]** Holding the phone button for 1 s while the phone is idle calls back the last party the phone talked to or tried to call, whether that call was incoming or outgoing.
+**[FR-CAL-010]** Holding the phone button, or the keypad's `*`, for 1 s while the phone is idle calls back the last party the phone talked to or tried to call, whether that call was incoming or outgoing.
 
 **[FR-CAL-011]** The redial target survives a power cycle.
 

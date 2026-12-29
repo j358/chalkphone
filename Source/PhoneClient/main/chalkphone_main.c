@@ -4,11 +4,12 @@
  * F1: Wi-Fi + SIP registration. F2: incoming calls with G.722 / G.711 audio.
  * Redial: a long press when idle calls back the last party (incoming or outgoing).
  *
- * Phone button (or the board's BOOT button), and the keypad's * and #:
+ * Phone button (or the board's BOOT button), and the keypad's * and # (holding * is the long press too):
  *   ringing             press: answer
  *   in a call / calling press: hang up
  *   idle, digits typed  press: dial them (one digit is a speed dial; the server decides what they mean)
- *   idle                hold the phone button 1 s: call back the last caller (busy tone if nobody yet)
+ *   idle                hold the phone button or * 1 s: call back a missed call (light blinking), else
+ *                       redial the last party (busy tone if nobody yet)
  *   After any of these, presses are ignored for 0.75 s (no accidental answer-then-hang-up).
  * Keypad digits, when idle: typed into the number (each plays its tone; forgotten after 30 s).
  * + / -: earpiece volume. While ringing, they also set the ring to that volume until the ringing stops.
@@ -17,6 +18,7 @@
  *   dim red         no Wi-Fi
  *   amber           Wi-Fi up, registering
  *   green           registered with the server
+ *   green, short gaps registered, with a missed call (1.8 s on, 0.2 s off); the long press calls back
  *   magenta         server refused the registration (check the SIP account)
  *   white, blinking no settings: waiting for setup over USB serial (setup.h)
  *   flashing blue   incoming call (the ring also plays in the earpiece)
@@ -66,6 +68,8 @@ static const char *TAG = "chalkphone";
 #define WIFI_TX_DBM_MIN 2               // the range Kconfig allows for CONFIG_CHALKPHONE_WIFI_TX_DBM
 #define WIFI_TX_DBM_MAX 20
 #define DEAD_CALL_MS    30000           // a call with no audio from the far end for this long has died
+#define MISSED_DIAL     "missed"        // the server maps it to the most recent missed caller (like "hotline")
+#define MISSED_TICK_MS  200             // missed-call light: 9 ticks on, 1 off
 
 static volatile sip_state_t s_sip = SIP_OFFLINE;
 static volatile call_state_t s_call = CALL_IDLE;
@@ -84,6 +88,8 @@ static int64_t s_action_at_ms = -ACTION_GUARD_MS;   // when the last answer / ha
 static bool s_needs_setup;                          // no settings: no Wi-Fi or SIP, so no calls
 static phone_settings_t s_settings;                 // Wi-Fi and SIP keep pointers into it
 static SemaphoreHandle_t s_ui;                      // the buttons and keypad tasks both act on the state above
+static volatile bool s_missed;                      // a missed call to show and call back (RAM only: the server resends it)
+static SemaphoreHandle_t s_led;                     // the status light's steady states vs the missed-call blink
 
 static bool flashing(call_state_t st)
 {
@@ -93,10 +99,11 @@ static bool flashing(call_state_t st)
 // Verifies: DS-PHN-004 (call-controls) [FR-PHN-015] (LED colour per state)
 static void show_status(void)
 {
+    xSemaphoreTake(s_led, portMAX_DELAY);
     if (s_call == CALL_ACTIVE) {
         led_set(LED_IN_CALL);
     } else if (flashing(s_call)) {
-        return;     // the flash timer owns the LED
+        // the flash timer owns the LED
     } else {
         switch (s_sip) {
         case SIP_OFFLINE:     led_set(LED_NO_WIFI); break;
@@ -105,6 +112,30 @@ static void show_status(void)
         case SIP_FAILED:      led_set(LED_SIP_FAILED); break;
         }
     }
+    xSemaphoreGive(s_led);
+}
+
+/* A missed call: where the light would be steady green, it's green with a short dark gap. Runs all the time and
+ * re-asserts green each tick, so a race with show_status heals within a tick. */
+// Verifies: DS-PHN-004 (call-controls) [FR-PHN-028] (missed call: green, 1.8 s on, 0.2 s off)
+static void missed_led_cb(TimerHandle_t t)
+{
+    static int tick;
+    if (xSemaphoreTake(s_led, 0) != pdTRUE) {
+        return;
+    }
+    if (s_call == CALL_IDLE && s_sip == SIP_REGISTERED) {
+        tick = (tick + 1) % 10;
+        led_set(s_missed && tick == 9 ? LED_OFF : LED_REGISTERED);
+    }
+    xSemaphoreGive(s_led);
+}
+
+// Verifies: DS-PHN-004 (call-controls) [FR-CAL-026] (the server sets and clears the missed-call flag)
+static void on_missed(bool waiting)
+{
+    s_missed = waiting;
+    show_status();
 }
 
 static void flash_cb(TimerHandle_t t)
@@ -199,13 +230,18 @@ static void on_call(const sip_call_info_t *c)
         xTimerStart(s_flash, 0);
         break;
     case CALL_CALLING:
-        save_redial(c->ext);
+        if (strcmp(c->ext, MISSED_DIAL) != 0) {
+            save_redial(c->ext);            // "missed" itself never: its real number comes with the answer
+        }
         s_early_media = false;
         audio_idle();
         s_flash_color = LED_CALLING;
         xTimerStart(s_flash, 0);
         break;
     case CALL_RINGBACK:
+        if (strcmp(c->ext, MISSED_DIAL) == 0 && c->asserted[0]) {
+            save_redial(c->asserted);       // the 18x's P-Asserted-Identity; the 200's replaces it
+        }
         if (c->media) {
             // Early media: the network plays its own tones.
             s_early_media = true;
@@ -215,6 +251,11 @@ static void on_call(const sip_call_info_t *c)
         }
         break;
     case CALL_ACTIVE: {
+        // Verifies: DS-PHN-004 (call-controls) [FR-CAL-027] (calling back "missed" redials the real number)
+        if (strcmp(c->ext, MISSED_DIAL) == 0 && c->asserted[0]) {
+            save_redial(c->asserted);
+        }
+        s_missed = false;                   // any answered call clears the phone's own flag
         xTimerStop(s_flash, 0);
         if (was != CALL_ACTIVE) {
             s_hung_up_here = false;
@@ -226,6 +267,9 @@ static void on_call(const sip_call_info_t *c)
     case CALL_IDLE:
         xTimerStop(s_flash, 0);
         xTimerStop(s_dead_check, 0);
+        if (c->missed) {
+            s_missed = true;                // at once, without waiting for the server's notification
+        }
         if (was == CALL_ACTIVE && !s_hung_up_here) {
             // The other side hung up, the network went, or the call died: tell the kid, who has no hook switch.
             ESP_LOGI(TAG, "Call with %s ended by the other side", c->ext);
@@ -300,15 +344,56 @@ static void phone_action(void)
     s_digits[0] = '\0';
 }
 
+/* A press of the phone button, * or #: what the long press, if one follows, checks. */
+static void phone_press(void)
+{
+    s_call_at_press = s_call;
+    s_press_dialled = false;
+    phone_action();
+}
+
+/* The phone button or * held 1 s: call back a missed call, else redial. Caller holds s_ui. */
+// Verifies: DS-PHN-004 (call-controls) [FR-CAL-010, FR-CAL-012] (long-press redial, busy if none)
+static void long_press(void)
+{
+    do {
+        if (s_needs_setup) {
+            break;
+        }
+        // Only a press that started while idle and didn't dial typed digits: holding the button to
+        // hang up, or past a quick failed call, mustn't redial.
+        if (s_call_at_press != CALL_IDLE || s_call != CALL_IDLE || s_press_dialled) {
+            break;
+        }
+        // Verifies: DS-PHN-004 (call-controls) [FR-CAL-027] (with a missed call, the long press calls it back)
+        if (s_missed) {
+            ESP_LOGI(TAG, "Calling back the missed call");
+            s_missed = false;
+            sip_dial(MISSED_DIAL);
+            s_action_at_ms = now_ms();
+        } else if (s_redial[0]) {
+            ESP_LOGI(TAG, "Redial %s", s_redial);
+            sip_dial(s_redial);
+            s_action_at_ms = now_ms();
+        } else {
+            ESP_LOGI(TAG, "Redial: nobody to call back yet");
+            audio_busy();
+        }
+        break;
+    } while (0);
+}
+
 // Verifies: DS-PHN-004 (call-controls) [FR-PHN-005, FR-PHN-008, FR-PHN-009, FR-PHN-010] (* and #, typed number, 30 s forget, ignored in calls)
 static void on_key(char key)
 {
     xSemaphoreTake(s_ui, portMAX_DELAY);
-    if (key == '*' || key == '#') {
+    if (key == KEYPAD_LONG_STAR) {
+        long_press();                       // holding * works as holding the phone button
+    } else if (key == '*' || key == '#') {
         if (s_call == CALL_IDLE) {
             audio_key_tone(key);
         }
-        phone_action();
+        phone_press();
     } else if (s_call == CALL_IDLE) {
         // Digits do nothing during a call (no DTMF yet) or while ringing.
         int n = strlen(s_digits);
@@ -326,7 +411,7 @@ static void on_key(char key)
     xSemaphoreGive(s_ui);
 }
 
-// Verifies: DS-PHN-004 (call-controls) [FR-CAL-010, FR-CAL-012, FR-PHN-006] (long-press redial, busy if none, volume steps)
+// Verifies: DS-PHN-004 (call-controls) [FR-PHN-006] (volume steps)
 static void on_button(button_t b)
 {
     static const char *names[] = { "phone", "+", "-", "phone (long)" };
@@ -334,27 +419,10 @@ static void on_button(button_t b)
     xSemaphoreTake(s_ui, portMAX_DELAY);
     switch (b) {
     case BTN_PHONE:
-        s_call_at_press = s_call;
-        s_press_dialled = false;
-        phone_action();
+        phone_press();
         break;
     case BTN_PHONE_LONG:
-        if (s_needs_setup) {
-            break;
-        }
-        // Only a press that started while idle and didn't dial typed digits: holding the button to
-        // hang up, or past a quick failed call, mustn't redial.
-        if (s_call_at_press != CALL_IDLE || s_call != CALL_IDLE || s_press_dialled) {
-            break;
-        }
-        if (s_redial[0]) {
-            ESP_LOGI(TAG, "Redial %s", s_redial);
-            sip_dial(s_redial);
-            s_action_at_ms = now_ms();
-        } else {
-            ESP_LOGI(TAG, "Redial: nobody to call back yet");
-            audio_busy();
-        }
+        long_press();
         break;
     case BTN_VOL_UP:
     case BTN_VOL_DOWN:
@@ -528,12 +596,14 @@ void app_main(void)
     led_init(CONFIG_CHALKPHONE_LED_GPIO);
     led_set(LED_NO_WIFI);
     s_ui = xSemaphoreCreateMutex();
+    s_led = xSemaphoreCreateMutex();
     setup_call_check(in_call);
 #if CONFIG_CHALKPHONE_BENCH_COMMANDS
     setup_bench(bench);
 #endif
     s_flash = xTimerCreate("call_led", pdMS_TO_TICKS(250), pdTRUE, NULL, flash_cb);
     s_dead_check = xTimerCreate("dead_call", pdMS_TO_TICKS(1000), pdTRUE, NULL, dead_check_cb);
+    xTimerStart(xTimerCreate("missed_led", pdMS_TO_TICKS(MISSED_TICK_MS), pdTRUE, NULL, missed_led_cb), 0);
     ESP_LOGI(TAG, "ChalkPhone: incoming calls, keypad dialling, redial on a long press");
     load_redial();
 
@@ -590,6 +660,7 @@ void app_main(void)
         .srtp = tls && id->cert,        // a server that asks for our certificate requires SRTP too (DS-SEC-002)
         .on_state = on_sip,
         .on_call = on_call,
+        .on_missed = on_missed,
     };
     sip_start(&sip);
     wifi_start(s_settings.wifi_ssid, s_settings.wifi_pass, tx_dbm, on_wifi);

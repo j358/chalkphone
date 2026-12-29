@@ -20,6 +20,7 @@
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "keypad.h"
 
 static const char *TAG = "keypad";
@@ -67,6 +68,9 @@ static uint16_t scan(void)
 static void keypad_task(void *arg)
 {
     uint16_t prev = 0, stable = 0;
+    const uint16_t star = 1 << (3 * 3 + 0);    // row 4, column 1
+    int64_t star_at = 0;
+    bool star_long = false;
     while (true) {
         uint16_t now = scan();
         if (now == prev && now != stable) {     // two equal scans 10 ms apart: debounced
@@ -74,6 +78,10 @@ static void keypad_task(void *arg)
             for (int k = 0; k < 12; k++) {
                 if (pressed & (1 << k)) {
                     char key = KEYS[k / 3][k % 3];
+                    if (key == '*') {
+                        star_at = esp_timer_get_time();
+                        star_long = false;
+                    }
                     ESP_LOGI(TAG, "Key %c", key);
                     if (s_cb) {
                         s_cb(key);
@@ -81,6 +89,14 @@ static void keypad_task(void *arg)
                 }
             }
             stable = now;
+        }
+        // Verifies: DS-PHN-004 (call-controls) [FR-CAL-010] (holding * is the long press, as on the phone button)
+        if ((stable & star) && !star_long && esp_timer_get_time() - star_at >= KEYPAD_LONG_MS * 1000LL) {
+            star_long = true;
+            ESP_LOGI(TAG, "Key * held");
+            if (s_cb) {
+                s_cb(KEYPAD_LONG_STAR);
+            }
         }
         prev = now;
         vTaskDelay(pdMS_TO_TICKS(SCAN_MS));

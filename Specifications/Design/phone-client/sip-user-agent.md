@@ -43,7 +43,7 @@ Call states: `IDLE`, `RINGING` (incoming), `CALLING` (outgoing, far end not ring
 **Outgoing:**
 1. INVITE with an SDP offer: G.722, PCMU, PCMA, `ptime:20`. No `telephone-event`, because the phone doesn't send DTMF.
 2. 401/407 → ACK, resend with digest auth.
-3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `200` (or the `18x` if no `200` comes) and saves it as the redial target; with none, the old target stays ([call-controls §2](call-controls.md#2-long-press-redial); *specified*).
+3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `200` (or the `18x` if no `200` comes) and saves it as the redial target; with none, the old target stays ([call-controls §2](call-controls.md#2-long-press-redial)).
 4. `200` → ACK, `ACTIVE`.
 5. A final failure (4xx/5xx/6xx) → ACK, `IDLE` with the status; the UI plays the busy tone ([FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress)).
 6. Abandon before answer → CANCEL ([FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress)). A late `200` to a cancelled INVITE is ACKed and BYEd.
@@ -82,7 +82,7 @@ For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-faci
 
 ## 5. Notifications from the server
 
-*Specified, not built ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
+*Built and tested on a phone against the live server, 2026‑12‑30 ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
 
 - **A NOTIFY is handled like OPTIONS:** answered statelessly in the request switch, with no transaction kept. Handling is idempotent, so a retransmission over UDP just gets another `200`. `Allow` gains `NOTIFY`.
 - **Accept it only from the phone's own server, addressed to the phone.** Otherwise answer `403` and change nothing.
