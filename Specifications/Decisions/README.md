@@ -27,4 +27,5 @@
 | [ADR-016](ADR-016-public-web-app.md) | The parents' web app on the internet, on 443 | Accepted |
 | [ADR-017](ADR-017-contacts-apps-over-wireguard.md) | Contacts' apps reach an internet‑facing server over WireGuard | Accepted |
 | [ADR-018](ADR-018-firmware-from-the-browser.md) | Firmware is installed and updated from the browser over USB | Accepted |
+| [ADR-019](ADR-019-server-notifies-phones-over-sip.md) | The server notifies phones with SIP NOTIFY on their existing connection | Accepted |
 | [DES-2026-10-12](DES-2026-10-12-handset-selection.md) | Handset selection and the AGC gain ceiling | Current |

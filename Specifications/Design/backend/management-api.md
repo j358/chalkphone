@@ -1,6 +1,6 @@
 # Management API (DS-MGT-001)
 
-> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-026](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020, FR-SEC-021](../../Requirements/domain/security-and-privacy.md)
+> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-026](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-CAL-026, FR-CAL-028](../../Requirements/domain/calling.md#36-missed-calls), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020, FR-SEC-021](../../Requirements/domain/security-and-privacy.md)
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md), [ADR-011 One network per server](../../Decisions/ADR-011-one-network-per-server.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-014 Admin‑managed households](../../Decisions/ADR-014-admin-managed-households.md)
 >
@@ -33,6 +33,9 @@ One Rust service, one container: a binary plus the Frontend's static files. Node
 - **Generates SIP passwords** (128 random bits) and stores only their `md5` digest. The plaintext exists only in the response that hands it to a device, so phone setup and contact provisioning each issue a fresh password, which signs out the account's previous device ([FR-SEC-001](../../Requirements/domain/security-and-privacy.md#1-accounts)).
 - **Removal:** deletes the realtime rows (by trigger) and relies on Asterisk's default behaviour: realtime endpoints and auths are read on every request with no cache, so the account's next REGISTER or INVITE fails authentication and calls to it find no endpoint. The stale registration in `ps_contacts` is left to expire on its own. This keeps [FR-MGT-005](../../Requirements/domain/management.md#2-phones-contacts-and-numbers) within 5 s.
 - **Turning off** (a lost or stolen device) keeps the rows: the dialplan views refuse its calls both ways, and a trigger sets its AOR's `max_contacts` to 0 so Asterisk refuses its REGISTER. A parent can turn off their household's accounts; the admin, any account (`chalkphone account disable|enable`). Details: [tls-and-srtp §5](tls-and-srtp.md#5-disabling-an-account) ([FR-SEC-004](../../Requirements/domain/security-and-privacy.md#1-accounts)).
+- **Notifications to phones** *(specified, [ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md))*:
+  - **Missed calls:** the service `LISTEN`s on `missed` and sets each changed phone's `<number>-missed@chalkphone` mailbox through ARI (`PUT /mailboxes/{name}`, 1 new message or 0). It syncs every phone's mailbox at start, and deletes missed‑call rows older than 7 days.
+  - **`x-chalkphone` state:** sent through Asterisk's `PJSIPNotify` when it changes, and after each new registration in `ps_contacts`, which the service already reads for phone status. No key is in use yet.
 - **"Call now"** through ARI ([asterisk §4](asterisk.md#4-dialplan)), refused with an allow‑list check first ([FR-CAL-017](../../Requirements/domain/calling.md#4-call-now)).
 - **Provisioning QR codes** replace `scripts/provision.sh` ([FR-MGT-006](../../Requirements/domain/management.md#2-phones-contacts-and-numbers), [FR-SEC-012](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)).
 

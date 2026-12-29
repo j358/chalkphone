@@ -72,6 +72,8 @@ The handset has three buttons: the **phone button**, **+** and **−**.
 | Calling out | flashing cyan |
 | In a call | blue |
 
+**[FR-PHN-028]** A ready phone with a missed call ([FR-CAL-026](calling.md#36-missed-calls)) shows green with a short dark gap (1.8 s on, 0.2 s off) instead of steady green. The rhythm differs from the needs‑setup blink, so it doesn't rely on colour alone. Call states still take over the light, and a phone that isn't ready shows its connection state instead.
+
 ---
 
 ## 6. Connectivity
@@ -108,7 +110,6 @@ The handset has three buttons: the **phone button**, **+** and **−**.
 
 - A display (I²C OLED with caller number and status). Names never reach the phone ([FR-MGT-019](management.md#6-names)).
 - Wi‑Fi setup without a computer (soft‑AP or BLE).
-- Installing or updating firmware from the setup page (ESP Web Tools).
 - A lift (hook) sensor. The handsets have no hook switch.
 
 ## 9. Cross-References

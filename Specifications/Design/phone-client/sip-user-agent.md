@@ -1,6 +1,6 @@
 # SIP User Agent (DS-PHN-003)
 
-> **Realises:** [FR-CAL-005](../../Requirements/domain/calling.md#2-incoming-calls), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-018](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-019](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-020](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-016](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity), [FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure), [FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls)
+> **Realises:** [FR-CAL-005](../../Requirements/domain/calling.md#2-incoming-calls), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-018](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-019](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-020](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-016](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity), [FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure), [FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls), [FR-CAL-026](../../Requirements/domain/calling.md#36-missed-calls), [FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls)
 >
 > **Decision basis:** [ADR-004 Custom SIP user agent](../../Decisions/ADR-004-custom-sip-user-agent.md)
 
@@ -43,7 +43,7 @@ Call states: `IDLE`, `RINGING` (incoming), `CALLING` (outgoing, far end not ring
 **Outgoing:**
 1. INVITE with an SDP offer: G.722, PCMU, PCMA, `ptime:20`. No `telephone-event`, because the phone doesn't send DTMF.
 2. 401/407 → ACK, resend with digest auth.
-3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it).
+3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `200` (or the `18x` if no `200` comes) and saves it as the redial target; with none, the old target stays ([call-controls §2](call-controls.md#2-long-press-redial); *specified*).
 4. `200` → ACK, `ACTIVE`.
 5. A final failure (4xx/5xx/6xx) → ACK, `IDLE` with the status; the UI plays the busy tone ([FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress)).
 6. Abandon before answer → CANCEL ([FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress)). A late `200` to a cancelled INVITE is ACKed and BYEd.
@@ -80,7 +80,26 @@ For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-faci
 
    **Mutual TLS and SRTP (phone 3, PSRAM off, 2026‑12‑22/23):** with mbedTLS defaults, mutual TLS idle left 32.4 KB free (lowest 25.9 KB, largest block 21.5 KB). With `CONFIG_MBEDTLS_DYNAMIC_BUFFER` (plus freeing the config data and CA after the handshake, `sdkconfig.defaults`): idle 55.2 KB (lowest 44.9 KB, largest block 31.7 KB); in an SRTP call 52.3 KB (lowest 44.6 KB).
 
-## 5. Tests
+## 5. Notifications from the server
+
+*Specified, not built ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
+
+- **A NOTIFY is handled like OPTIONS:** answered statelessly in the request switch, with no transaction kept. Handling is idempotent, so a retransmission over UDP just gets another `200`. `Allow` gains `NOTIFY`.
+- **Accept it only from the phone's own server, addressed to the phone.** Otherwise answer `403` and change nothing.
+  - **Over TLS** it must arrive on the one registered connection, which mutual TLS already proves is the server. Stray UDP is already dropped.
+  - **Over UDP** (home network) its source address must be the resolved server address.
+  - **Addressed to the phone** means the user part of the Request‑URI or `To` is the phone's number. The host is a private address, so only the user part is checked.
+- **Body:** at most 512 bytes, or `413` and nothing changes.
+- **No `Event` header:** `400` (RFC 6665).
+- **`Event: message-summary`** (RFC 3842): read `Messages-Waiting` and `Message-Account`, then answer `200`. The mailbox's suffix says what it is:
+  - `<number>-missed`: the missed‑call flag ([call-controls §2](call-controls.md#2-long-press-redial)).
+  - `<number>-voicemail`: allocated, ignored until voicemail exists.
+- **`Event: x-chalkphone`:** a `text/plain` body of `key: value` lines, led by `v: 1`, then `200`. A body with any other `v` still gets `200` but is ignored, so a newer server never sees errors from older phones. Each NOTIFY is a full snapshot. Unknown keys are ignored. The allocated keys (`quiet`, `set.<setting>`, `firmware`) are ignored until their features exist. A `set.` key outside the allow‑list is ignored, and a secret is never accepted.
+- **Any other event:** `489 Bad Event`.
+- **Lost while disconnected:** a NOTIFY sent while TLS is down is lost, which is why both kinds are resent on registration (below).
+- **Delivery after an outage:** Asterisk resends message‑waiting state when the phone registers, and the web service resends `x-chalkphone` after each new registration. So the phone keeps no notification state of its own across a reboot.
+
+## 6. Tests
 
 **Internet mode, bench (2026‑12‑23, phone 3 against the internet‑mode test server):** `Tools/srtp_echo_peer.py` registers as the second phone over mutual TLS, answers or places SRTP calls and echoes the audio; Asterisk decrypts and re‑encrypts each leg. Phone → peer: 466 SRTP packets, none refused, and the phone's 1 kHz bursts heard in the peer's decrypted audio. Round trip (`TONE n rx`): every burst back in the phone's decrypted audio, 145–195 ms, −6.2 dBFS, purity 38 dB, none refused. Both directions of call setup. `DROP` mid‑call: the call ended, the phone re‑registered in 6 s. The key derivation of the peer's SRTP matches RFC 3711 B.3.
 
