@@ -17,6 +17,9 @@ from pathlib import Path
 
 # Offsets from partitions.csv; the browser checks the same list.
 REGIONS = {0x0: "bootloader", 0x8000: "partition-table", 0xF000: "otadata", 0x20000: "app"}
+# Settings a release must never carry: bench commands on the console, a server check that can be skipped, or a
+# server compiled in (phones get theirs at setup).
+MUST_BE_OFF = ("CHALKPHONE_BENCH_COMMANDS", "CHALKPHONE_SIP_TLS_INSECURE", "CHALKPHONE_HEAP_LOG", "CHALKPHONE_TLS_SPIKE")
 
 
 def main(build: Path, out: Path) -> None:
@@ -26,6 +29,10 @@ def main(build: Path, out: Path) -> None:
     files = {int(off, 16): build / name for off, name in args["flash_files"].items()}
     if set(files) != set(REGIONS):
         sys.exit(f"release.py: flash files at {sorted(hex(o) for o in files)}, expected {sorted(hex(o) for o in REGIONS)}")
+    config = json.loads((build / "config" / "sdkconfig.json").read_text())
+    on = [k for k in MUST_BE_OFF if config.get(k)]
+    if on or config.get("CHALKPHONE_SIP_SERVER"):
+        sys.exit(f"release.py: not a release configuration: {', '.join(on + (['CHALKPHONE_SIP_SERVER'] if config.get('CHALKPHONE_SIP_SERVER') else []))}")
     desc = json.loads((build / "project_description.json").read_text())
     version = desc["project_version"]
     if not re.fullmatch(r"[0-9A-Za-z._-]{1,40}", version) or version.endswith("-dirty"):

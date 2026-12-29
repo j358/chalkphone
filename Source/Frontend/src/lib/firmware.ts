@@ -116,6 +116,28 @@ export async function flash(
   log: (line: string) => void,
 ): Promise<void> {
   for (const i of images) if (!(i.address in OFFSETS)) throw new FlashError('Refusing to write outside the firmware regions.')
+  // A long or cheap cable may not carry 921600 baud: a failed write is tried once more at 460800.
+  try {
+    await flashAt(921600, port, images, onProgress, log)
+  } catch (e) {
+    if (e instanceof FlashError) throw e
+    log(`Write failed at 921600 baud (${e instanceof Error ? e.message : e}); trying again at 460800.`)
+    try {
+      await flashAt(460800, port, images, onProgress, log)
+    } catch (e2) {
+      if (e2 instanceof FlashError) throw e2
+      throw new FlashError(`Writing the firmware failed (${e2 instanceof Error ? e2.message : e2}). Try a shorter USB cable.`)
+    }
+  }
+}
+
+async function flashAt(
+  baudrate: number,
+  port: SerialPort,
+  images: { data: Uint8Array; address: number }[],
+  onProgress: (p: Progress) => void,
+  log: (line: string) => void,
+): Promise<void> {
   const { ESPLoader, Transport } = await import('esptool-js')
   const transport = new Transport(port, false)
   let partial = ''
@@ -129,7 +151,7 @@ export async function flash(
       partial = ''
     },
   }
-  const loader = new ESPLoader({ transport, baudrate: 921600, romBaudrate: 115200, terminal })
+  const loader = new ESPLoader({ transport, baudrate, romBaudrate: 115200, terminal })
   try {
     onProgress({ done: 0, what: 'Restarting the phone into its bootloader…' })
     try {
