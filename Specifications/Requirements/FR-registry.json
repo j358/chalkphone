@@ -373,7 +373,7 @@
     "status": "specified"
   },
   "FR-CAL-027": {
-    "title": "While a missed call shows, holding the phone button calls back the most recent missed caller",
+    "title": "While a missed call shows, holding the phone button calls back the latest missed caller, who then becomes the redial target",
     "label": "missed-call-back",
     "domain": "domain/calling.md",
     "architecture": [
@@ -381,6 +381,7 @@
       "Backend/Asterisk"
     ],
     "design": [
+      "DS-PHN-003",
       "DS-PHN-004",
       "DS-CAL-001"
     ],
@@ -388,7 +389,7 @@
     "status": "specified"
   },
   "FR-CAL-028": {
-    "title": "A missed call clears on an answered call with that caller or after 7 days; only the latest is kept per phone",
+    "title": "A missed call clears on any callback attempt, an answered call with that caller, or after 7 days; only the latest is kept",
     "label": "missed-call-clear",
     "domain": "domain/calling.md",
     "architecture": [

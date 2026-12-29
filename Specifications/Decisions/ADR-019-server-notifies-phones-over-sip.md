@@ -30,7 +30,7 @@ These need one channel, decided once, so each feature doesn't invent its own.
 
 | Use | Kind | Name | Carries | Status |
 |---|---|---|---|---|
-| Missed call | MWI | mailbox `<number>-missed@chalkphone` | `Messages-Waiting: yes` or `no` | **Specified** ([Calling §3.6](../Requirements/domain/calling.md#36-missed-calls)) |
+| Missed call | MWI | mailbox `<number>-missed@chalkphone` | `Messages-Waiting: yes` or `no`: one missed call at most, cleared by one callback | **Specified** ([Calling §3.6](../Requirements/domain/calling.md#36-missed-calls)) |
 | Voicemail waiting | MWI | mailbox `<number>-voicemail@chalkphone` | new and old message counts | Allocated; voicemail is deferred |
 | Quiet hours | `x-chalkphone` | key `quiet` | `on` or `off`, for the light. The server enforces quiet hours whatever the phone shows | Allocated; quiet hours are deferred |
 | Settings | `x-chalkphone` | keys `set.<setting>` | Non‑secret settings from an allow‑list, defined with the first setting that needs it. **Never** `wifi_*`, `sip_pass`, a certificate or a key | Allocated |

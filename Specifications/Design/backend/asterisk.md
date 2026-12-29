@@ -42,11 +42,13 @@ on any call from caller C to dialled D:
     D is 1–3 digits  → target = speed_dial(C, D)       else busy
     D == "hotline"   → target = hotline(C)             else busy
     D == "missed"    → target = missed_caller(C)       else busy   -- FR-CAL-027 (specified)
+                       clear_missed(C, target) now, answered or not   -- FR-CAL-028
     D is 4–7 digits  → target = D
     otherwise        → busy
   else (contact)     → D is 4–7 digits → target = D    else busy
   require can_call(C, target)       else congestion 3 s        -- caller's side (FR-CAL-008)
   require can_receive(target, C)    else rejection tone 3 s    -- callee's side (FR-CAL-004)
+  CONNECTEDLINE(num) = target                                  -- sent to the phone as P-Asserted-Identity (send_pai=yes on phones)
   Dial(PJSIP/target, 30); if not answered → congestion 3 s     -- both passed (FR-CAL-021)
   if target is a phone:                                        -- missed calls (specified)
     DIALSTATUS is NOANSWER, CANCEL, CHANUNAVAIL or BUSY → note_missed(target, C)
@@ -84,7 +86,8 @@ There's no trunk and no `Dial` target other than `PJSIP/<number>`, so calls neve
 - **Verify on Asterisk 22 before building:**
   - an unsolicited NOTIFY is sent on registration;
   - `aggregate_mwi=no` gives one NOTIFY per mailbox, with `Message-Account`;
-  - external mailbox state survives a restart (if not, the web service's sync at start covers it).
+  - external mailbox state survives a restart (if not, the web service's sync at start covers it);
+  - with `send_pai=yes`, a `CONNECTEDLINE` set before `Dial` reaches the calling phone as `P-Asserted-Identity` on the `18x`/`200`.
 
 ## 5. Tests
 

@@ -1,6 +1,6 @@
 # SIP User Agent (DS-PHN-003)
 
-> **Realises:** [FR-CAL-005](../../Requirements/domain/calling.md#2-incoming-calls), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-018](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-019](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-020](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-016](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity), [FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure), [FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls), [FR-CAL-026](../../Requirements/domain/calling.md#36-missed-calls)
+> **Realises:** [FR-CAL-005](../../Requirements/domain/calling.md#2-incoming-calls), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-018](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-019](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-020](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-016](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity), [FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure), [FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls), [FR-CAL-026](../../Requirements/domain/calling.md#36-missed-calls), [FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls)
 >
 > **Decision basis:** [ADR-004 Custom SIP user agent](../../Decisions/ADR-004-custom-sip-user-agent.md)
 
@@ -43,7 +43,7 @@ Call states: `IDLE`, `RINGING` (incoming), `CALLING` (outgoing, far end not ring
 **Outgoing:**
 1. INVITE with an SDP offer: G.722, PCMU, PCMA, `ptime:20`. No `telephone-event`, because the phone doesn't send DTMF.
 2. 401/407 → ACK, resend with digest auth.
-3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it).
+3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `18x` or `200` and saves it as the redial target ([call-controls §2](call-controls.md#2-long-press-redial); *specified*).
 4. `200` → ACK, `ACTIVE`.
 5. A final failure (4xx/5xx/6xx) → ACK, `IDLE` with the status; the UI plays the busy tone ([FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress)).
 6. Abandon before answer → CANCEL ([FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress)). A late `200` to a cancelled INVITE is ACKed and BYEd.

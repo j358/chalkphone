@@ -86,9 +86,9 @@ The phone sends the digits exactly as typed. The service decides what they mean 
 
 **[FR-CAL-026]** A phone shows a missed call on its light until it's cleared. That includes calls missed while it was offline, once it reconnects ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).
 
-**[FR-CAL-027]** While a missed call shows, holding the phone button calls back the most recent missed caller. This takes the place of redial ([FR-CAL-010](#34-redial)) until the missed call is cleared.
+**[FR-CAL-027]** While a missed call shows, holding the phone button calls back the most recent missed caller, in place of redial ([FR-CAL-010](#34-redial)). That caller then becomes the redial target, so later redials reach them too.
 
-**[FR-CAL-028]** A missed call clears when the phone has an answered call with that caller, in either direction, or after 7 days. The service keeps only the most recent missed caller per phone, with its time, and deletes it when cleared.
+**[FR-CAL-028]** A missed call clears as soon as the phone calls back, whether or not the call is answered. It also clears on an answered call with that caller in either direction, or after 7 days. Only one missed call is kept: a newer one replaces it. The service keeps only the most recent missed caller per phone, with its time, and deletes it when cleared.
 
 ---
 

@@ -35,7 +35,8 @@ No previous party → busy tone ([FR-CAL-012](../../Requirements/domain/calling.
 **Missed call** *(specified, not built; [FR-CAL-026, FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls))*:
 - **The flag** follows the server: it's set or cleared by the `<number>-missed` message‑waiting notification ([sip-user-agent §5](sip-user-agent.md#5-notifications-from-the-server)). An incoming call cancelled while ringing also sets it at once, so the light doesn't wait for the server. It isn't kept in NVS: the server resends it when the phone registers.
 - **While the flag is set,** the long press dials `missed` instead of the redial target. The server maps that to the most recent missed caller, the same way it maps `hotline`. If the server has nothing, that's the busy tone. The phone doesn't need to know who called, which it can't for calls missed while it was offline.
-- **Clearing** is the server's job, after an answered call with that caller. The flag clears when its notification says `no`.
+- **One callback clears it:** the server clears the missed call as soon as `missed` is dialled, answered or not, and the notification then says `no`. An answered call with that caller, either way, also clears it.
+- **The redial target becomes the caller's real number,** not `missed`. The server names the party it's calling in `P-Asserted-Identity` on the `180`/`183`/`200` ([sip-user-agent §3](sip-user-agent.md#3-calls)), and the phone saves that number. So after the light clears, redial still reaches the same person.
 
 ## 3. Keypad
 
