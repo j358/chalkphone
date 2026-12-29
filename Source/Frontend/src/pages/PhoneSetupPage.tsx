@@ -10,7 +10,8 @@ import { Panel, PanelBody } from '@/components/ui/panel'
 import { api, ApiError, errorText } from '@/lib/api'
 import { useNames } from '@/lib/names'
 import { bars, canJoin, csrCurve, formFrom, hasLogin, pick, planSetup, type SetupForm } from '@/lib/phoneSetup'
-import { connectSerial, serialSupported, SetupError, type Network, type ScanResult, type SerialLink, type Shown } from '@/lib/serial'
+import { fetchManifest, flash, FlashError, loadImages, updateOffered, type Manifest, type Progress } from '@/lib/firmware'
+import { choosePort, connectSerial, serialSupported, SetupError, type Network, type ScanResult, type SerialLink, type Shown } from '@/lib/serial'
 import { cn } from '@/lib/utils'
 import { NotFound } from './NotFound'
 
@@ -21,6 +22,7 @@ type Stage =
   | { k: 'saving'; version: string; shown: Shown }
   | { k: 'saved' }
   | { k: 'erased' }
+  | { k: 'flashing'; p: Progress }
 
 /** The phone's Wi‑Fi scan: none from firmware without SCAN ('unsupported'). */
 type Scan =
@@ -47,7 +49,11 @@ export function PhoneSetupPage() {
   const { label } = useNames()
   const phones = useQuery({ queryKey: ['accounts', 'phone'], queryFn: () => api.accounts('phone') })
   const server = useQuery({ queryKey: ['sip-server'], queryFn: api.sipServer })
+  // The firmware this server offers (ADR-018); none on a server built without it.
+  const firmware = useQuery({ queryKey: ['firmware'], queryFn: fetchManifest, staleTime: Infinity })
   const link = useRef<SerialLink | null>(null)
+  // The port last chosen, so Install doesn't ask again after a phone that didn't answer.
+  const port = useRef<SerialPort | null>(null)
   const [stage, setStage] = useState<Stage>({ k: 'idle' })
   const [form, setForm] = useState<SetupForm | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -68,21 +74,62 @@ export function PhoneSetupPage() {
   // Leaving the page ends the session, so the phone's log resumes at once rather than after 2 minutes.
   useEffect(() => () => void disconnect(true), [])
 
-  async function connect() {
+  async function connect(chosen?: SerialPort, tries?: number) {
     setError(null)
     setStage({ k: 'connecting' })
     try {
-      link.current = await connectSerial(trace)
-      const version = await link.current.session.open()
+      port.current = chosen ?? (await choosePort())
+      link.current = await connectSerial(trace, port.current)
+      const version = await link.current.session.open(tries)
       const shown = await link.current.session.show()
       setForm(formFrom(shown))
       setStage({ k: 'ready', version, shown })
       void runScan(false)
     } catch (e) {
-      setError(message(e))
+      const silent = e instanceof SetupError && /didn’t answer/.test(e.message)
+      setError(
+        message(e) +
+          (silent && firmware.data
+            ? ' A new board, or a phone that isn’t starting, needs its firmware installed: use Install firmware.'
+            : ''),
+      )
       await disconnect(false)
       setStage({ k: 'idle' })
     }
+  }
+
+  /**
+   * Installs or updates the firmware, then reconnects to set the phone up. Both write the same regions and
+   * never the settings (device-setup.md §5); only the label differs.
+   */
+  async function install() {
+    const m = firmware.data
+    if (!m) return
+    setError(null)
+    let p = link.current?.port ?? port.current
+    await disconnect(true)
+    try {
+      p ??= await choosePort()
+    } catch (e) {
+      setError(message(e))
+      return
+    }
+    port.current = p
+    setStage({ k: 'flashing', p: { done: 0, what: 'Downloading the firmware…' } })
+    try {
+      const images = await loadImages(m)
+      await flash(p, images, (progress) => setStage({ k: 'flashing', p: progress }), (l) => trace(l, 'in'))
+    } catch (e) {
+      setError(
+        e instanceof FlashError && e.noBootloader
+          ? `${e.message} Unplug the phone, hold its BOOT button while plugging it back in, then press Install firmware again.`
+          : `${message(e)} Nothing is lost: press Install firmware to try again.`,
+      )
+      setStage({ k: 'idle' })
+      return
+    }
+    // The new firmware boots; give it longer to answer than a restart.
+    await connect(p, 30)
   }
 
   /** Asks the phone what Wi‑Fi it sees. Again means reopening the session first, as it may have timed out. */
@@ -193,12 +240,25 @@ export function PhoneSetupPage() {
                     <li>Press Connect and pick the phone’s port (often “USB Serial” or “CH343”).</li>
                   </ol>
                   <Notice tone="info">Connecting restarts the phone. If it’s on a call, the call ends.</Notice>
-                  <Button className="self-start" disabled={stage.k === 'connecting'} onClick={connect}>
+                  <Button className="self-start" disabled={stage.k === 'connecting'} onClick={() => connect()}>
                     {stage.k === 'connecting' ? 'Waiting for the phone…' : 'Connect'}
                   </Button>
+                  {firmware.data && (
+                    <div className="flex flex-col gap-1.5 border-t border-border pt-3">
+                      <p className="m-0 text-sm text-secondary-foreground">
+                        A new board, or a phone that won’t start? Install the ChalkPhone firmware first. A phone keeps its
+                        settings.
+                      </p>
+                      <Button variant="outline" className="self-start" disabled={stage.k === 'connecting'} onClick={install}>
+                        Install firmware
+                      </Button>
+                    </div>
+                  )}
                 </PanelBody>
               </Panel>
             )}
+
+            {stage.k === 'flashing' && <FlashingPanel p={stage.p} />}
 
             {(stage.k === 'ready' || stage.k === 'saving') && form && (
               <SettingsPanel
@@ -237,6 +297,9 @@ export function PhoneSetupPage() {
 
           <div className="flex flex-col gap-5">
             {(stage.k === 'ready' || stage.k === 'saving') && (
+              <FirmwarePanel phone={stage.version} manifest={firmware.data ?? null} busy={stage.k === 'saving' || scan?.k === 'scanning'} onUpdate={install} />
+            )}
+            {(stage.k === 'ready' || stage.k === 'saving') && (
               <Panel title="Erase this phone" tone="danger">
                 <PanelBody>
                   <p className="m-0 text-sm text-secondary-foreground">
@@ -256,6 +319,69 @@ export function PhoneSetupPage() {
         </div>
       )}
     </>
+  )
+}
+
+/** The phone's firmware against the server's, with Update when they differ (FR-PHN-026). */
+function FirmwarePanel({
+  phone,
+  manifest,
+  busy,
+  onUpdate,
+}: {
+  phone: string
+  manifest: Manifest | null
+  busy: boolean
+  onUpdate: () => void
+}) {
+  const offered = updateOffered(phone, manifest)
+  return (
+    <Panel title="Firmware">
+      <PanelBody>
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-secondary-foreground">This phone</dt>
+          <dd className="m-0 font-mono">{phone || '(unknown)'}</dd>
+          <dt className="text-secondary-foreground">This server</dt>
+          <dd className="m-0 font-mono">{manifest?.version ?? '(none)'}</dd>
+        </dl>
+        {!manifest ? (
+          <p className="m-0 text-sm text-secondary-foreground">This server has no firmware to offer.</p>
+        ) : offered ? (
+          <>
+            <p className="m-0 text-sm text-secondary-foreground">
+              Updating takes about a minute. The phone keeps its Wi‑Fi, login and settings.
+            </p>
+            <Button variant="outline" className="self-start" disabled={busy} onClick={onUpdate}>
+              Update firmware
+            </Button>
+          </>
+        ) : (
+          <p className="m-0 text-sm text-secondary-foreground">Up to date.</p>
+        )}
+      </PanelBody>
+    </Panel>
+  )
+}
+
+function FlashingPanel({ p }: { p: Progress }) {
+  const pct = Math.round(p.done * 100)
+  return (
+    <Panel title="Installing firmware">
+      <PanelBody>
+        <p className="m-0 text-[15px]">{p.what}</p>
+        <div
+          className="h-2.5 overflow-hidden rounded-full bg-strip"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+          aria-label="Firmware written"
+        >
+          <div className="h-full bg-primary transition-[width]" style={{ width: `${pct}%` }} />
+        </div>
+        <Notice tone="info">Don’t unplug the phone or close this page until it’s done.</Notice>
+      </PanelBody>
+    </Panel>
   )
 }
 

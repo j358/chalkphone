@@ -87,11 +87,13 @@ Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong t
 
 ## 5. Installing firmware
 
-*Specified, not built ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)).*
+*Built, not yet run against a phone ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)): `src/lib/firmware.ts` and the setup page, `PhoneClient/release.py`, and the `firmware` stage of the web image's Dockerfile.*
 
-- **Where the files come from:** the web image's `firmware/<firmware version>/`, built by CI with each release. Its `manifest.json` gives the firmware version and the files with their flash offsets, sizes and SHA‑256. The page fetches them from its own server only.
-- **The firmware version** is the last commit that touched `Source/PhoneClient` (or a firmware tag). CI sets ESP‑IDF's project version to it, so the phone's `SETUP` reply and the manifest agree, and a release that doesn't change the firmware offers no update. Development builds report a local or `-dirty` version and always show as different.
-- **The tool:** Espressif's `esptool-js`, pinned to one version and bundled into the app. It resets the board into the ROM bootloader over the bridge's DTR/RTS lines, the same lines that already restart the phone when the port opens ([§4](#4-browser-side)). Writes run at up to 921600 baud.
+- **Where the files come from:** the web image's `firmware/<firmware version>/`, built by CI with each release. Its `/firmware/manifest.json` gives the firmware version and the files with their flash offsets, sizes and SHA‑256. The page fetches them from its own server only, and checks each file's size and SHA‑256 before writing anything.
+  - **The build:** a `firmware` stage in the web image's Dockerfile, on `espressif/idf:v5.5.5`, never with `secrets.h` or a local `sdkconfig`. `release.py` packs the build and refuses any region but the four below.
+  - **No firmware:** the web app answers a missing file with its `index.html`, so a manifest that isn't JSON means the server offers none, and the page hides Install and Update.
+- **The firmware version** is the last commit that touched `Source/PhoneClient` (or a firmware tag). CI passes it as `FIRMWARE_VERSION` and the build writes it to `version.txt`, ESP‑IDF's project version, so the phone's `SETUP` reply and the manifest agree, and a release that doesn't change the firmware offers no update. Development builds report a local or `-dirty` version and always show as different.
+- **The tool:** Espressif's `esptool-js`, pinned to one version and bundled into the app. It resets the board into the ROM bootloader over the bridge's DTR/RTS lines, the same lines that already restart the phone when the port opens ([§4](#4-browser-side)). Writes run at up to 921600 baud. It's loaded only when a write starts, so the rest of the app doesn't carry it.
 - **What is written.** Install and Update are the same write; only the label differs. Offsets are from `partitions.csv`:
 
   | Region | Offset | Written? |

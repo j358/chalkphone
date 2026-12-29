@@ -1,7 +1,7 @@
 # Builds the server images and publishes them to GitHub's container registry, so servers pull them instead
 # of building (a 1 GB server can't compile Rust, and a cloud host can't reach a LAN build host).
 #
-#   ghcr.io/<owner>/chalkphone-web        Backend/Api/Dockerfile (API + built web app + migrations)
+#   ghcr.io/<owner>/chalkphone-web        Backend/Api/Dockerfile (API + built web app + migrations + phone firmware)
 #   ghcr.io/<owner>/chalkphone-asterisk   Backend/Asterisk/Dockerfile, target asterisk
 #   ghcr.io/<owner>/chalkphone-dbmigrate  Backend/Asterisk/Dockerfile, target dbmigrate
 #
@@ -26,6 +26,7 @@ on:
       - Source/Backend/WireGuard/**
       - Source/Database/migrations/**
       - Source/Frontend/**
+      - Source/PhoneClient/**
       - .github/workflows/images.yml
   pull_request:
     paths:
@@ -35,6 +36,7 @@ on:
       - Source/Backend/WireGuard/**
       - Source/Database/migrations/**
       - Source/Frontend/**
+      - Source/PhoneClient/**
       - .github/workflows/images.yml
   workflow_dispatch:
 
@@ -85,6 +87,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0       # the firmware version is the last commit that touched Source/PhoneClient
+
+      # ADR-018: the web image carries the phone firmware, versioned by its own last change, so a release that
+      # doesn't touch the firmware offers phones no update.
+      - name: Firmware version
+        id: fw
+        run: echo "version=$(git log -1 --format=%h --abbrev=7 -- Source/PhoneClient)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -112,6 +121,7 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
+          build-args: FIRMWARE_VERSION=${{ steps.fw.outputs.version }}
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ steps.name.outputs.ref }},push-by-digest=true,name-canonical=true,push=${{ env.PUSH }}

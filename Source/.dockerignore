@@ -3,6 +3,12 @@
 !Backend/Api/
 !Database/migrations/
 !Frontend/
+!PhoneClient/
 Backend/Api/target/
 Frontend/node_modules/
 Frontend/dist/
+PhoneClient/build/
+PhoneClient/managed_components/
+PhoneClient/sdkconfig
+PhoneClient/sdkconfig.old
+PhoneClient/main/secrets.h

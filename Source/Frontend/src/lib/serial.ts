@@ -245,15 +245,20 @@ export const serialSupported = () => typeof navigator !== 'undefined' && 'serial
 
 export interface SerialLink {
   session: SetupSession
+  /** The port, so firmware can be written through it once this link is closed. */
+  port: SerialPort
   close: () => Promise<void>
 }
 
+/** Asks the browser for a port: the phone's USB-serial bridge. */
+export const choosePort = () => navigator.serial.requestPort()
+
 /**
- * Asks the browser for a port, opens it at 115200 8N1 and starts reading. Chrome raises DTR and RTS on open,
- * which the board wires to reset, so they're dropped straight away; the phone may restart anyway.
+ * Opens a port (asking the browser for one unless given) at 115200 8N1 and starts reading. Chrome raises DTR and
+ * RTS on open, which the board wires to reset, so they're dropped straight away; the phone may restart anyway.
  */
-export async function connectSerial(trace?: (line: string, dir: 'in' | 'out') => void): Promise<SerialLink> {
-  const port = await navigator.serial.requestPort()
+export async function connectSerial(trace?: (line: string, dir: 'in' | 'out') => void, chosen?: SerialPort): Promise<SerialLink> {
+  const port = chosen ?? (await choosePort())
   await port.open({ baudRate: 115200 })
   try {
     await port.setSignals({ dataTerminalReady: false, requestToSend: false })
@@ -279,6 +284,7 @@ export async function connectSerial(trace?: (line: string, dir: 'in' | 'out') =>
   })()
   return {
     session,
+    port,
     close: async () => {
       if (closed) return
       closed = true
