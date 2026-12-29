@@ -26,4 +26,5 @@
 | [ADR-015](ADR-015-lan-https-front-door.md) | v1 web app on the LAN over HTTPS, behind Caddy | Accepted; internet‑facing servers follow ADR‑016 |
 | [ADR-016](ADR-016-public-web-app.md) | The parents' web app on the internet, on 443 | Accepted |
 | [ADR-017](ADR-017-contacts-apps-over-wireguard.md) | Contacts' apps reach an internet‑facing server over WireGuard | Accepted |
+| [ADR-019](ADR-019-server-notifies-phones-over-sip.md) | The server notifies phones with SIP NOTIFY on their existing connection | Proposed |
 | [DES-2026-10-12](DES-2026-10-12-handset-selection.md) | Handset selection and the AGC gain ceiling | Current |

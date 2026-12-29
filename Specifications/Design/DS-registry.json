@@ -42,7 +42,8 @@
       "FR-PHN-017",
       "FR-PHN-018",
       "FR-SEC-008",
-      "FR-SEC-010"
+      "FR-SEC-010",
+      "FR-CAL-026"
     ],
     "status": "implemented"
   },
@@ -66,7 +67,10 @@
       "FR-PHN-009",
       "FR-PHN-010",
       "FR-PHN-015",
-      "FR-PHN-023"
+      "FR-PHN-023",
+      "FR-CAL-026",
+      "FR-CAL-027",
+      "FR-PHN-028"
     ],
     "status": "implemented"
   },
@@ -102,7 +106,11 @@
       "FR-CAL-021",
       "FR-CAL-022",
       "FR-MGT-008",
-      "FR-CAL-024"
+      "FR-CAL-024",
+      "FR-CAL-025",
+      "FR-CAL-026",
+      "FR-CAL-027",
+      "FR-CAL-028"
     ],
     "status": "partial"
   },
@@ -203,7 +211,9 @@
       "FR-SEC-012",
       "FR-SEC-014",
       "FR-SEC-020",
-      "FR-SEC-021"
+      "FR-SEC-021",
+      "FR-CAL-026",
+      "FR-CAL-028"
     ],
     "status": "partial"
   },
@@ -231,7 +241,9 @@
       "FR-MGT-021",
       "FR-MGT-022",
       "FR-MGT-023",
-      "FR-MGT-024"
+      "FR-MGT-024",
+      "FR-CAL-025",
+      "FR-CAL-028"
     ],
     "status": "partial"
   },

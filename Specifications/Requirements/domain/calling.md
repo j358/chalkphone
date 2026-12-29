@@ -80,6 +80,16 @@ The phone sends the digits exactly as typed. The service decides what they mean 
 
 **[FR-CAL-015]** The phone can abandon an outgoing call before it is answered. The far end stops ringing.
 
+### 3.6 Missed calls
+
+**[FR-CAL-025]** A call to a phone from a party it may receive from is a **missed call** when the phone doesn't answer it: the caller gives up while it rings, it rings out, or the phone is offline or already in a call. A call refused by the allow‑list is never a missed call.
+
+**[FR-CAL-026]** A phone shows a missed call on its light until it's cleared. That includes calls missed while it was offline, once it reconnects ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).
+
+**[FR-CAL-027]** While a missed call shows, holding the phone button calls back the most recent missed caller. This takes the place of redial ([FR-CAL-010](#34-redial)) until the missed call is cleared.
+
+**[FR-CAL-028]** A missed call clears when the phone has an answered call with that caller, in either direction, or after 7 days. The service keeps only the most recent missed caller per phone, with its time, and deletes it when cleared.
+
 ---
 
 ## 4. "Call now"
@@ -106,7 +116,7 @@ The phone sends the digits exactly as typed. The service decides what they mean 
 
 ## 6. Deferred
 
-- Quiet hours (no ringing at set times).
+- Quiet hours (no ringing at set times). Their light signal is allocated in [ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md).
 - Call history for parents.
 - Sending DTMF during a call: digits are ignored in a call for now ([Phone Device §3](phone-device.md#3-keypad)).
 - Calls to or from the public phone network, including emergency services: out of scope ([FR-CAL-001](#11-closed-network)). Emergency numbers get the response in [§3.2](#32-emergency-numbers).

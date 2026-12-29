@@ -1,6 +1,6 @@
 # Call Controls (DS-PHN-004)
 
-> **Realises:** [FR-CAL-009](../../Requirements/domain/calling.md#33-hotline), [FR-CAL-010](../../Requirements/domain/calling.md#34-redial), [FR-CAL-011](../../Requirements/domain/calling.md#34-redial), [FR-CAL-012](../../Requirements/domain/calling.md#34-redial), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-023, FR-CAL-024](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-004](../../Requirements/domain/phone-device.md#2-buttons) to [FR-PHN-010](../../Requirements/domain/phone-device.md#3-keypad), [FR-PHN-015](../../Requirements/domain/phone-device.md#5-status-light)
+> **Realises:** [FR-CAL-009](../../Requirements/domain/calling.md#33-hotline), [FR-CAL-010](../../Requirements/domain/calling.md#34-redial), [FR-CAL-011](../../Requirements/domain/calling.md#34-redial), [FR-CAL-012](../../Requirements/domain/calling.md#34-redial), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-023, FR-CAL-024](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-004](../../Requirements/domain/phone-device.md#2-buttons) to [FR-PHN-010](../../Requirements/domain/phone-device.md#3-keypad), [FR-PHN-015](../../Requirements/domain/phone-device.md#5-status-light), [FR-CAL-026, FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls), [FR-PHN-028](../../Requirements/domain/phone-device.md#5-status-light)
 >
 > **Decision basis:** [ADR-008 Server maps dialled digits](../../Decisions/ADR-008-server-maps-dialled-digits.md)
 
@@ -32,6 +32,11 @@ No previous party → busy tone ([FR-CAL-012](../../Requirements/domain/calling.
 
 **Redial target:** the other party's extension, saved on every incoming or outgoing call, in NVS (`kidphone`/`redial`) so it survives a reboot ([FR-CAL-011](../../Requirements/domain/calling.md#34-redial)).
 
+**Missed call** *(specified, not built; [FR-CAL-026, FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls))*:
+- **The flag** follows the server: it's set or cleared by the `<number>-missed` message‑waiting notification ([sip-user-agent §5](sip-user-agent.md#5-notifications-from-the-server)). An incoming call cancelled while ringing also sets it at once, so the light doesn't wait for the server. It isn't kept in NVS: the server resends it when the phone registers.
+- **While the flag is set,** the long press dials `missed` instead of the redial target. The server maps that to the most recent missed caller, the same way it maps `hotline`. If the server has nothing, that's the busy tone. The phone doesn't need to know who called, which it can't for calls missed while it was offline.
+- **Clearing** is the server's job, after an answered call with that caller. The flag clears when its notification says `no`.
+
 ## 3. Keypad
 
 - 3×4 matrix ([board §3](../../Architecture/hardware/board.md#3-keypad-wiring)). Each column is driven low in turn (open‑drain) and the pulled‑up rows are read every 10 ms. A key counts after two equal scans.
@@ -54,6 +59,7 @@ The WS2812 on GPIO 48. Call states take priority over registration states:
 | 1 | `CALLING`, `RINGBACK` | flashing cyan |
 | 1 | `ACTIVE` | blue |
 | 2 | SIP `FAILED` | magenta |
+| 2 | SIP `REGISTERED`, missed call | green, blinking slowly (1 s on, 1 s off; [FR-PHN-028](../../Requirements/domain/phone-device.md#5-status-light)) |
 | 2 | SIP `REGISTERED` | green |
 | 2 | Wi‑Fi up, `REGISTERING` | amber |
 | 2 | no Wi‑Fi | dim red |
