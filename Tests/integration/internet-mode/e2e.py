@@ -487,7 +487,7 @@ def main() -> int:
     ua_b.register()
     shown = wait_mwi(notifies_b, b, "yes", 15)
     check("a call to an offline phone is a missed call, shown once it registers", shown is not None,
-          "no message-summary NOTIFY saying yes for its -missed mailbox in 15 s"
+          "" if shown else "no message-summary NOTIFY saying yes for its -missed mailbox in 15 s"
           + (f" (got {len(notifies_b)} other NOTIFY)" if notifies_b else ""))
 
     # Tests: DS-CAL-001 (dialplan) [FR-CAL-027, FR-CAL-028] (`missed` calls back the missed caller, the caller's number comes back as PAI, and the light clears)
@@ -504,6 +504,7 @@ def main() -> int:
         ua_b.bye(state)
     cleared = wait_mwi(notifies_b, b, "no", 10)
     check("the callback clears the missed call", shown is not None and cleared is not None,
+          "" if shown and cleared else
           "never shown, so nothing to clear" if shown is None else "no NOTIFY saying no in 10 s after the callback")
     r, state = ua_b.invite("missed", sdp(crypto=True))
     if state:
