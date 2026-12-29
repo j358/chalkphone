@@ -433,16 +433,20 @@ async fn endpoints_follow_the_sip_mode() {
     assert_eq!(row(fresh.number).await, (None, "no".into(), "no".into()));
 }
 
-// Tests: DS-MGT-002 (data-model) [FR-CAL-002] (a database restored without its roles gets the dialplan role and grants back)
+// Tests: DS-MGT-002 (data-model) [FR-CAL-002, FR-CAL-025] (a database restored without its roles gets the dialplan role and grants back, the missed-call functions included)
 #[tokio::test]
 async fn dialplan_role_is_remade_after_a_restore_without_roles() {
     let Some(pool) = db().await else { return };
     let args = crate::config::DialplanArgs { dialplan_db_password: Some("ab".repeat(24)), wg_db_password: None };
     let exists = || async {
-        sqlx::query_as::<_, (bool, bool, bool)>(
+        sqlx::query_as::<_, (bool, bool, bool, bool, bool)>(
             "SELECT r.rolcanlogin,
                     has_table_privilege('chalkphone_dialplan', 'app.v_can_call', 'SELECT'),
-                    has_table_privilege('chalkphone_dialplan', 'app.accounts', 'SELECT')
+                    has_table_privilege('chalkphone_dialplan', 'app.accounts', 'SELECT'),
+                    has_function_privilege('chalkphone_dialplan', 'app.note_missed(text, text)', 'EXECUTE')
+                      AND has_function_privilege('chalkphone_dialplan', 'app.clear_missed(text, text)', 'EXECUTE')
+                      AND has_function_privilege('chalkphone_dialplan', 'app.take_missed(text)', 'EXECUTE'),
+                    has_table_privilege('chalkphone_dialplan', 'app.missed_calls', 'SELECT')
                FROM pg_roles r WHERE r.rolname = 'chalkphone_dialplan'",
         )
         .fetch_optional(&pool)
@@ -454,9 +458,10 @@ async fn dialplan_role_is_remade_after_a_restore_without_roles() {
     sqlx::query("DROP ROLE chalkphone_dialplan").execute(&pool).await.unwrap();
     assert_eq!(exists().await, None);
     crate::enable_dialplan_login(&pool, &args).await.unwrap();
-    assert_eq!(exists().await, Some((true, true, false)), "logs in, reads the views, not the tables");
+    let want = Some((true, true, false, true, false));
+    assert_eq!(exists().await, want, "logs in, reads the views, runs the missed-call functions, not the tables");
     crate::enable_dialplan_login(&pool, &args).await.unwrap(); // and again at the next start
-    assert_eq!(exists().await, Some((true, true, false)));
+    assert_eq!(exists().await, want);
 }
 
 // Tests: DS-CAL-001 (dialplan) [FR-CAL-024] (the server side: a call whose audio stops is hung up, every endpoint has rtp_timeout 30)
@@ -769,4 +774,93 @@ async fn phones_show_whether_they_are_registered() {
         .unwrap();
     assert!(!registered().await, "an expired registration doesn't count");
     sqlx::query("DELETE FROM public.ps_contacts WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
+}
+
+// Tests: DS-MGT-002 (data-model) [FR-CAL-025, FR-CAL-028] (one missed caller per phone: newest wins, a callback takes it, an answered call clears it, 7 days at most)
+#[tokio::test]
+async fn missed_calls_keep_one_and_clear() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap().number;
+    let a = accounts::add(&pool, h, Kind::Contact, &sip()).await.unwrap().number;
+    let b = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap().number;
+    let one = |sql: &'static str, x: String, y: String| {
+        let pool = pool.clone();
+        async move { sqlx::query_scalar::<_, Option<String>>(sql).bind(x).bind(y).fetch_one(&pool).await.unwrap() }
+    };
+    let note = |p: &str, c: &str| one("SELECT app.note_missed($1, $2)", p.into(), c.into());
+    let clear = |p: &str, c: &str| one("SELECT app.clear_missed($1, $2)", p.into(), c.into());
+    let take = |p: &str| {
+        let pool = pool.clone();
+        let p = p.to_owned();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("SELECT app.take_missed($1)").bind(p).fetch_optional(&pool).await.unwrap().flatten()
+        }
+    };
+    let caller = |p: &str| {
+        let pool = pool.clone();
+        let p = p.to_owned();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT caller_number FROM app.missed_calls WHERE phone_number = $1")
+                .bind(p).fetch_optional(&pool).await.unwrap()
+        }
+    };
+
+    assert_eq!(take(&phone).await, None, "nothing missed yet");
+    note(&phone, &a).await;
+    note(&phone, &b).await;
+    assert_eq!(caller(&phone).await.as_deref(), Some(b.as_str()), "the newest replaces the older");
+    clear(&phone, &a).await;
+    assert!(caller(&phone).await.is_some(), "an answered call with someone else clears nothing");
+    clear(&phone, &b).await;
+    assert!(caller(&phone).await.is_none(), "an answered call with that caller clears it");
+
+    note(&phone, &a).await;
+    assert_eq!(take(&phone).await.as_deref(), Some(a.as_str()), "a callback reaches the caller");
+    assert!(caller(&phone).await.is_none(), "and clears it, answered or not");
+
+    note(&a, &phone).await;
+    assert!(caller(&a).await.is_none(), "only a phone has missed calls");
+    note(&phone, &phone).await;
+    assert!(caller(&phone).await.is_none(), "not from itself");
+
+    note(&phone, &a).await;
+    sqlx::query("UPDATE app.missed_calls SET at = now() - interval '8 days' WHERE phone_number = $1")
+        .bind(&phone).execute(&pool).await.unwrap();
+    assert!(crate::missed::purge(&pool).await.unwrap() >= 1);
+    assert!(caller(&phone).await.is_none(), "older than 7 days is deleted");
+    note(&phone, &a).await;
+    sqlx::query("UPDATE app.missed_calls SET at = now() - interval '8 days' WHERE phone_number = $1")
+        .bind(&phone).execute(&pool).await.unwrap();
+    assert_eq!(take(&phone).await, None, "a callback never reaches a caller older than 7 days");
+
+    note(&phone, &a).await;
+    accounts::remove(&pool, h, &a).await.unwrap();
+    assert!(caller(&phone).await.is_none(), "deleting the caller deletes the record");
+}
+
+// Tests: DS-CAL-001 (dialplan) [FR-CAL-026, FR-CAL-027] (phones get their missed-call mailbox and PAI; contacts don't)
+#[tokio::test]
+async fn phones_get_a_missed_call_mailbox() {
+    let Some(pool) = db().await else { return };
+    let (h, _) = household(&pool).await;
+    let phone = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap().number;
+    let contact = accounts::add(&pool, h, Kind::Contact, &sip()).await.unwrap().number;
+    let row = |n: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)>(
+                "SELECT mailboxes, voicemail_extension, aggregate_mwi::text, send_pai::text, trust_id_outbound::text
+                   FROM public.ps_endpoints WHERE id = $1",
+            )
+            .bind(n).fetch_one(&pool).await.unwrap()
+        }
+    };
+    let want = (Some(format!("{phone}-missed@chalkphone")), Some(format!("{phone}-missed")), Some("no".into()), Some("yes".into()), Some("yes".into()));
+    assert_eq!(row(phone.clone()).await, want);
+    assert_eq!(row(contact.clone()).await.0, None);
+    sqlx::query("UPDATE public.ps_endpoints SET mailboxes = NULL, voicemail_extension = NULL, send_pai = NULL WHERE id = $1")
+        .bind(&phone).execute(&pool).await.unwrap();
+    assert!(accounts::sync_endpoints(&pool, &sip()).await.unwrap() >= 1);
+    assert_eq!(row(phone).await, want, "set again at each start");
 }

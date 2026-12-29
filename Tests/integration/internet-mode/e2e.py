@@ -332,8 +332,8 @@ class UA:
         return None
 
 
-def answer_calls(ua: UA, seen: list):
-    """The callee: answers each INVITE with SRTP, and BYE with 200."""
+def answer_calls(ua: UA, seen: list, notifies: list | None = None):
+    """The callee: answers each INVITE with SRTP, and BYE with 200. NOTIFYs are kept in `notifies`."""
     def run():
         while not ua.closed.is_set():
             try:
@@ -344,6 +344,8 @@ def answer_calls(ua: UA, seen: list):
                 seen.append(m)
                 ua.respond(m, 200, body=sdp(crypto=True), to_tag=secrets.token_hex(4))
             elif m.method in ("BYE", "CANCEL", "NOTIFY", "INFO"):
+                if m.method == "NOTIFY" and notifies is not None:
+                    notifies.append(m)
                 ua.respond(m, 200)
     threading.Thread(target=run, daemon=True).start()
 
@@ -357,6 +359,21 @@ def refused_without(cert: str | None, key: str | None, user: str, password: str)
     code = ua.register()
     ua.close()
     return code == 0, f"REGISTER got {code or 'nothing'}"
+
+
+def wait_mwi(notifies: list, number: str, waiting: str, timeout: float) -> Msg | None:
+    """The first message-summary NOTIFY for the phone's missed-call mailbox saying Messages-Waiting: waiting."""
+    end = time.time() + timeout
+    while time.time() < end:
+        for m in list(notifies):
+            body = m.body.decode(errors="replace")
+            if (m.get("event").lower().startswith("message-summary")
+                    and re.search(rf"(?im)^messages-waiting:\s*{waiting}\b", body)
+                    and re.search(rf"(?im)^message-account:.*\b{number}-missed@", body)):
+                notifies.remove(m)
+                return m
+        time.sleep(0.2)
+    return None
 
 
 def main() -> int:
@@ -422,7 +439,8 @@ def main() -> int:
     check("phones register over mutual TLS", ua_a.register() == 200 and ua_b.register() == 200)
 
     seen: list[Msg] = []
-    answer_calls(ua_b, seen)
+    notifies_b: list[Msg] = []
+    answer_calls(ua_b, seen, notifies_b)
     # Tests: DS-SEC-002 (tls-front-door) [FR-SEC-010] (an offer without SRTP is refused before it reaches anyone)
     r, state = ua_a.invite(b, sdp(crypto=False))
     if state:
@@ -459,6 +477,36 @@ def main() -> int:
     ua_b.register()
     msg = wait_alert(f"phone {b} is registered again", 10)
     check("and reported again when it's back", msg is not None, msg or "no alert in 10 s")
+
+    # Tests: DS-CAL-001 (dialplan) [FR-CAL-025, FR-CAL-026] (a call to an offline phone is a missed call, and the phone hears of it when it registers)
+    ua_b.register(expires=0)
+    r, state = ua_a.invite(b, sdp(crypto=True))
+    if state:
+        ua_a.bye(state)
+    notifies_b.clear()
+    ua_b.register()
+    m = wait_mwi(notifies_b, b, "yes", 15)
+    check("a call to an offline phone is a missed call, shown once it registers", m is not None,
+          "no message-summary NOTIFY saying yes for its -missed mailbox in 15 s"
+          + (f" (got {len(notifies_b)} other NOTIFY)" if notifies_b else ""))
+
+    # Tests: DS-CAL-001 (dialplan) [FR-CAL-027, FR-CAL-028] (`missed` calls back the missed caller, the caller's number comes back as PAI, and the light clears)
+    seen_a: list[Msg] = []
+    answer_calls(ua_a, seen_a)
+    r, state = ua_b.invite("missed", sdp(crypto=True))
+    pai = r.get("p-asserted-identity") if r else ""
+    check("dialling `missed` calls back the missed caller", bool(r and r.code == 200 and seen_a),
+          f"got {r.code if r else 'nothing'}, caller saw {len(seen_a)} INVITE(s)")
+    check("the callback's answer names the real number (P-Asserted-Identity)", re.search(rf"[:<]{a}@", pai or "") is not None,
+          f"P-Asserted-Identity: {pai or '(none)'}")
+    if state:
+        ua_b.bye(state)
+    m = wait_mwi(notifies_b, b, "no", 10)
+    check("the callback clears the missed call", m is not None, "no NOTIFY saying no in 10 s")
+    r, state = ua_b.invite("missed", sdp(crypto=True))
+    if state:
+        ua_b.bye(state)
+    check("with nothing missed, `missed` goes nowhere", r is None or r.code >= 300, f"got {r.code if r else 'nothing'}")
 
     ua_a.close()
     ua_b.close()

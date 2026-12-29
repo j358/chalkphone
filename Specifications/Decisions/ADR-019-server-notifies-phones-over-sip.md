@@ -17,7 +17,7 @@ These need one channel, decided once, so each feature doesn't invent its own.
 ## Decision
 - **The server talks to a phone only with SIP NOTIFY, on the connection the phone registered on.** The phone opens no other connection to the service, and never polls.
 - **Two kinds of notification:**
-  - **Counts, as message‑waiting (MWI).** Standard `Event: message-summary` (RFC 3842), sent by Asterisk itself from **mailboxes** on the phone's AOR. Asterisk sends the current state again whenever the phone registers, so a phone that was offline catches up. Each use has its own mailbox, `<number>-<use>@chalkphone`, and they aren't aggregated (`aggregate_mwi=no`), so each NOTIFY names its mailbox in `Message-Account`.
+  - **Counts, as message‑waiting (MWI).** Standard `Event: message-summary` (RFC 3842), sent by Asterisk itself from **mailboxes** on the phone's endpoint. Asterisk sends the current state again whenever the phone registers, so a phone that was offline catches up. Each use has its own mailbox, `<number>-<use>@chalkphone`, and they aren't aggregated (`aggregate_mwi=no`), so each NOTIFY names its mailbox in `Message-Account`.
   - **State, as a ChalkPhone event.** `Event: x-chalkphone`, with a `text/plain` body of `key: value` lines, led by `v: 1`. Each NOTIFY is a full snapshot of the keys in use. The phone ignores keys it doesn't know, so new keys don't break old firmware. The web service sends it whenever the state changes and after each new registration of the phone (it already watches `ps_contacts`), so this kind catches up after an outage too.
 - **The web service owns the state behind both.** It sets mailbox counts through ARI's mailbox interface (`res_mwi_external`), the same ARI link "call now" needs. It sends `x-chalkphone` through Asterisk's `PJSIPNotify`, the AMI action, unless ARI offers an equivalent. The dialplan only records events in the database.
 - **The phone accepts NOTIFY only from its own server, on its registered connection, addressed to its own number.**
@@ -52,7 +52,7 @@ A new use adds a row here: a new mailbox suffix, or a new `x-chalkphone` key.
 - **Firmware:** the phone handles NOTIFY. It adds `NOTIFY` to its `Allow` header, parses `message-summary` and `x-chalkphone`, and checks where each came from ([sip-user-agent §5](../Design/phone-client/sip-user-agent.md#5-notifications-from-the-server)).
 - **Asterisk:**
   - **Modules:** `res_pjsip_mwi`, `res_mwi_external` and `res_ari_mailboxes` must load.
-  - **AORs:** phones' AORs get `mailboxes=` for the uses in force.
+  - **Endpoints:** phones' endpoints get `mailboxes=` for the uses in force, and `voicemail_extension` so the NOTIFY carries `Message-Account` ([asterisk §4.1](../Design/backend/asterisk.md#41-notifications-to-phones)).
   - **Before building, verify on Asterisk 22:**
     - unsolicited NOTIFY is sent when a phone registers;
     - `aggregate_mwi=no` sends one NOTIFY per mailbox;

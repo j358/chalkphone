@@ -39,6 +39,7 @@ IMAGE_TAG=$tag
 COMPOSE_PROFILES=web
 DB_PASSWORD=$(openssl rand -hex 16)
 DIALPLAN_DB_PASSWORD=$(openssl rand -hex 24)
+ARI_PASSWORD=$(openssl rand -hex 24)
 SIP_MODE=internet
 SIP_HOST=localhost
 PUBLIC_URL=http://127.0.0.1:8095
