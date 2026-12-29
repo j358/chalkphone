@@ -23,7 +23,7 @@ Typed digits are cleared after the action. `*` and `#` play their key tone when 
 
 ## 2. Long press: redial
 
-Holding the phone button 1 s calls back the last party ([FR-CAL-010](../../Requirements/domain/calling.md#34-redial)), but only when:
+Holding the phone button, or the keypad's `*`, 1 s calls back the last party ([FR-CAL-010](../../Requirements/domain/calling.md#34-redial)), but only when:
 - the press **started** while idle (holding to hang up must not redial), and
 - the call state is still idle, and
 - the short‑press part of the same press didn't just dial typed digits.
@@ -32,7 +32,7 @@ No previous party → busy tone ([FR-CAL-012](../../Requirements/domain/calling.
 
 **Redial target:** the other party's extension, saved on every incoming or outgoing call, in NVS (`kidphone`/`redial`) so it survives a reboot ([FR-CAL-011](../../Requirements/domain/calling.md#34-redial)).
 
-**Missed call** *(specified, not built; [FR-CAL-026, FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls))*:
+**Missed call** *(built and tested on a phone, 2026‑12‑30; [FR-CAL-026, FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls))*:
 - **The flag** follows the server. It's set or cleared by the `<number>-missed` message‑waiting notification ([sip-user-agent §5](sip-user-agent.md#5-notifications-from-the-server)). It isn't kept in NVS: the server resends it when the phone registers.
 - **Set locally too:** an incoming call cancelled while ringing also sets it at once, so the light doesn't wait for the server. A CANCEL with `Reason: SIP;cause=200` (answered elsewhere) doesn't set it.
 - **While the flag is set,** the long press dials `missed` instead of the redial target. The server maps that to the most recent missed caller, the same way it maps `hotline`. If the server has nothing, that's the busy tone.

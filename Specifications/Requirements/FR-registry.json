@@ -352,7 +352,7 @@
       "DS-MGT-002"
     ],
     "tests": [],
-    "status": "partial"
+    "status": "implemented"
   },
   "FR-CAL-026": {
     "title": "The phone shows a missed call until cleared, including calls missed while offline once it reconnects",
@@ -370,7 +370,7 @@
       "DS-MGT-001"
     ],
     "tests": [],
-    "status": "partial"
+    "status": "implemented"
   },
   "FR-CAL-027": {
     "title": "While a missed call shows, holding the phone button calls back the latest missed caller, who then becomes the redial target",
@@ -386,7 +386,7 @@
       "DS-CAL-001"
     ],
     "tests": [],
-    "status": "partial"
+    "status": "implemented"
   },
   "FR-CAL-028": {
     "title": "A missed call clears on any callback attempt, an answered call with that caller, or after 7 days; only the latest is kept",
@@ -403,7 +403,7 @@
       "DS-MGT-002"
     ],
     "tests": [],
-    "status": "partial"
+    "status": "implemented"
   },
   "FR-PHN-001": {
     "title": "Works with a directly plugged USB-C handset, models 0B21 and 0B23",
@@ -773,7 +773,7 @@
       "DS-PHN-004"
     ],
     "tests": [],
-    "status": "specified"
+    "status": "implemented"
   },
   "FR-MGT-001": {
     "title": "Parent signs in with email and password; everything else requires a signed-in parent",

@@ -41,7 +41,7 @@ on any call from caller C to dialled D:
   if kind(C) is phone:
     D is 1–3 digits  → target = speed_dial(C, D)       else busy
     D == "hotline"   → target = hotline(C)             else busy
-    D == "missed"    → target = missed_caller(C)       else busy   -- FR-CAL-027 (specified)
+    D == "missed"    → target = missed_caller(C)       else busy   -- FR-CAL-027
                        clear_missed(C, target) now, answered or not   -- FR-CAL-028
     D is 4–7 digits  → target = D
     otherwise        → busy
@@ -50,7 +50,7 @@ on any call from caller C to dialled D:
   require can_receive(target, C)    else rejection tone 3 s    -- callee's side (FR-CAL-004)
   CONNECTEDLINE(num) = target                                  -- sent to the phone as P-Asserted-Identity (send_pai=yes, trust_id_outbound=yes on phones)
   Dial(PJSIP/target, 30); if not answered → congestion 3 s     -- both passed (FR-CAL-021)
-  if target is a phone:                                        -- missed calls (specified)
+  if target is a phone:                                        -- missed calls (in a hangup handler, §4.1)
     DIALSTATUS is NOANSWER, CANCEL, CHANUNAVAIL or BUSY → note_missed(target, C)
     DIALSTATUS is ANSWER → clear_missed(target, C)
   if C is a phone and DIALSTATUS is ANSWER → clear_missed(C, target)
@@ -78,7 +78,7 @@ There's no trunk and no `Dial` target other than `PJSIP/<number>`, so calls neve
 
 ### 4.1 Notifications to phones
 
-*Built, not yet run against a phone ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
+*Built; end-to-end test passes, and tested on a phone against the live server, 2026‑12‑30 ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
 
 - **Phones' endpoints**, set when a phone is added and again at each start (`accounts.rs`):
   - `mailboxes=<number>-missed@chalkphone` and `aggregate_mwi=no`, so Asterisk sends each mailbox in its own unsolicited NOTIFY. This happens when the mailbox changes, and when the phone registers.
