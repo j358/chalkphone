@@ -707,6 +707,61 @@
     "tests": [],
     "status": "implemented"
   },
+  "FR-PHN-024": {
+    "title": "Firmware installed on a blank board from the web app over USB, nothing to install",
+    "label": "browser-install",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient",
+      "Frontend"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-025": {
+    "title": "Installing or updating the firmware keeps the phone's settings and key; erasing is separate",
+    "label": "update-keeps-settings",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "PhoneClient",
+      "Frontend"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-026": {
+    "title": "Setup page shows the phone's and the server's firmware versions; update offered only when the firmware changed; only from the phone's own server",
+    "label": "firmware-version",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "Frontend",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-PHN-027": {
+    "title": "A failed or interrupted install can be retried; the board is never unrecoverable",
+    "label": "install-retry",
+    "domain": "domain/phone-device.md",
+    "architecture": [
+      "Frontend"
+    ],
+    "design": [
+      "DS-PHN-005"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
   "FR-PHN-028": {
     "title": "A ready phone with a missed call shows green with a short dark gap (1.8 s on, 0.2 s off)",
     "label": "missed-call-light",

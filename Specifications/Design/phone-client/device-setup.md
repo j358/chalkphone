@@ -1,8 +1,8 @@
 # Device Setup over USB Serial (DS-PHN-005)
 
-> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
+> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-PHN-024 to FR-PHN-027](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
 >
-> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md)
+> **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-018 Firmware from the browser](../../Decisions/ADR-018-firmware-from-the-browser.md)
 >
 > **Status:** partial. Protocol v1 is built on the phone (`setup.c`, `identity.c`, with `Tools/phone_setup.py` as the terminal route) and in the web app (the phone setup page, `/phones/<number>/setup`). The certificate round trip works on the bench against an internet‑mode test server; not yet tried from the setup page with a real phone.
 
@@ -85,7 +85,37 @@ Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong t
 - **Before saving,** the page sends `SETUP` again, because the session may have ended by itself while the parent typed. Leaving the page sends `ABORT` and closes the port, so the phone's log resumes at once.
 - **Erase** sends `CLEAR` after a confirm. Without Web Serial or a secure context, the page says what's needed and describes the terminal route.
 
-## 5. Tests
+## 5. Installing firmware
+
+*Specified, not built ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)).*
+
+- **Where the files come from:** the web image's `firmware/<firmware version>/`, built by CI with each release. Its `manifest.json` gives the firmware version and the files with their flash offsets, sizes and SHA‑256. The page fetches them from its own server only.
+- **The firmware version** is the last commit that touched `Source/PhoneClient` (or a firmware tag). CI sets ESP‑IDF's project version to it, so the phone's `SETUP` reply and the manifest agree, and a release that doesn't change the firmware offers no update. Development builds report a local or `-dirty` version and always show as different.
+- **The tool:** Espressif's `esptool-js`, pinned to one version and bundled into the app. It resets the board into the ROM bootloader over the bridge's DTR/RTS lines, the same lines that already restart the phone when the port opens ([§4](#4-browser-side)). Writes run at up to 921600 baud.
+- **What is written.** Install and Update are the same write; only the label differs. Offsets are from `partitions.csv`:
+
+  | Region | Offset | Written? |
+  |---|---|---|
+  | Bootloader | `0x0` | ✓, kept matched to the app across ESP‑IDF upgrades |
+  | Partition table | `0x8000` | ✓. It must keep `nvs` at `0x9000` with its size; moving it needs a new ADR |
+  | `nvs`: settings and key | `0x9000` | **never** |
+  | `otadata`: which app slot boots | `0xF000` | ✓, reset to initial, so the board boots `ota_0` even if a later Wi‑Fi update had switched slots |
+  | `phy_init` | `0x11000` | never |
+  | `ota_0`: the app | `0x20000` | ✓ |
+  | `ota_1`, `storage` | `0x420000`, `0x820000` | never |
+
+- **Choosing the label:** the page opens the port and sends `SETUP`.
+  - A reply `OK chalkphone setup v1 <version>` means a ChalkPhone. The page shows that version against the manifest's and offers **Update** when they differ.
+  - No reply means a blank board, other firmware, or a ChalkPhone whose app isn't starting. The page offers **Install**. Because nothing touches `nvs`, a stuck ChalkPhone keeps its settings and key.
+- **Factory reset** is separate and explicit: the page's **Erase** (`CLEAR`, [§4](#4-browser-side)), never a side effect of writing firmware.
+- **Checks:**
+  - **Before writing:** the bootloader must report an ESP32‑S3 with 16 MB of flash, or nothing is written.
+  - **After writing:** each region is verified against its SHA‑256.
+  - **Afterwards:** the board restarts, and the page sends `SETUP` again to read the new version.
+- **Failure:** the page says what failed and offers **Try again**. The ROM bootloader is never overwritten, so a retry always works, even after an interrupted bootloader write. If the bridge can't reach boot mode, the page says to hold **BOOT** while plugging in.
+- **After an install:** a board with no ChalkPhone settings blinks white, and the page goes on to setup ([§1](#1-flow)). A board that had settings keeps them and connects as before.
+
+## 6. Tests
 
 - **Bench, 2026‑11‑19, phone 3 (`0B23` handset):** each `ERR` path (command before `SETUP`, unknown key, out‑of‑range number, disallowed character, bad percent‑encoding, `cert`, `CSR`, `COMMIT` with a required key missing). The log was silent while the session was open and resumed after `ABORT`. A blank phone on an image built without `secrets.h` waited for setup, was set up with `Tools/phone_setup.py`, restarted and registered. `CLEAR` returned a `secrets.h` build to its fallback.
 - **Web Serial, 2026‑11‑19:** `Tools/web_serial_setup.html`, a bench page served from `http://localhost`, connected in Chrome, rode out the restart on open, and disconnected and reconnected cleanly. It is the reference for the web app's setup page.
