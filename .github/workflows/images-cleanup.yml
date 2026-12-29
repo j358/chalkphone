@@ -1,0 +1,56 @@
+# Deletes the short-lived test images that pull requests push (images.yml): a pull request's own when it closes,
+# merged or not, and every pull request's once older than 7 days.
+#
+# Only image versions whose tags are all `pr-…` are deleted. A version that also carries a commit or `main` tag
+# (the same build pushed by main) is kept, and untagged versions are never touched: main's images need theirs.
+# The per-architecture manifests under a deleted test image stay behind, untagged; their layers are shared.
+name: images-cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  delete:
+    # A fork's pull request never pushed anything, and its token couldn't delete.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write          # delete package versions on ghcr.io
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      # The closed pull request's tags, or every test image older than 7 days.
+      PREFIX: ${{ github.event_name == 'pull_request' && format('pr-{0}-', github.event.pull_request.number) || 'pr-' }}
+      MIN_AGE_DAYS: ${{ github.event_name == 'pull_request' && '0' || '7' }}
+    steps:
+      - name: Delete test images
+        run: |
+          set -eu
+          case "$(gh api "/users/$OWNER" --jq .type)" in
+              Organization) base="/orgs/$OWNER/packages/container" ;;
+              *) base="/users/$OWNER/packages/container" ;;
+          esac
+          export CUTOFF=$(date -u -d "-$MIN_AGE_DAYS days" +%Y-%m-%dT%H:%M:%SZ)
+          for image in chalkphone-web chalkphone-asterisk chalkphone-dbmigrate chalkphone-wireguard; do
+              if ! versions=$(gh api --paginate "$base/$image/versions" --jq '.[]
+                      | select((.metadata.container.tags | length) > 0
+                               and all(.metadata.container.tags[]; startswith($ENV.PREFIX))
+                               and .created_at <= $ENV.CUTOFF)
+                      | "\(.id) \(.metadata.container.tags | join(","))"'); then
+                  echo "::warning::$image: can't list its versions (does the repository have admin access to the package?)"
+                  continue
+              fi
+              [ -n "$versions" ] || { echo "$image: nothing to delete"; continue; }
+              echo "$versions" | while read -r id tags; do
+                  echo "$image: deleting $tags"
+                  gh api -X DELETE "$base/$image/versions/$id" >/dev/null
+              done
+          done

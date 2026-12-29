@@ -21,7 +21,7 @@ tar -czf - --exclude=.env -C Source/Backend . | ssh <user>@<host> 'mkdir -p ~/ki
 ssh <user>@<host> 'cd ~/kidphone && docker compose pull && docker compose up -d'
 ```
 
-The images come from GitHub's container registry, built by [`.github/workflows/images.yml`](../../.github/workflows/images.yml) on every push to `main` that touches them, and tagged with the commit's short SHA. `IMAGE_TAG` in `.env` picks the commit; the server never builds. To build locally instead, from a repo checkout: set `IMAGE_REPO=local` in `.env` (so the build can't shadow a registry image of the same tag), then `docker compose -f docker-compose.yml -f docker-compose.build.yml build`.
+The images come from GitHub's container registry, built by [`.github/workflows/images.yml`](../../.github/workflows/images.yml) on every push to `main` that touches them, and tagged with the commit's short SHA. A pull request from this repository also gets test images tagged `pr-<number>-<short head SHA>`, deleted when it closes or after 7 days: set `IMAGE_TAG` to one to try a pull request on a test server, never on a server that has to stay up. `IMAGE_TAG` in `.env` picks the commit; the server never builds. To build locally instead, from a repo checkout: set `IMAGE_REPO=local` in `.env` (so the build can't shadow a registry image of the same tag), then `docker compose -f docker-compose.yml -f docker-compose.build.yml build`.
 
 The compose project, DB name and user, and the `~/kidphone` path stay `kidphone` ([ADR-010](../../Specifications/Decisions/ADR-010-rename-to-chalkphone.md)). Host names, users and paths never go in the repo.
 
