@@ -5,7 +5,7 @@
  * requests back down it; Via and Contact say transport=tls). Over TLS nothing is retransmitted.
  *
  * Registration: digest auth, refresh at ~80% of the granted lifetime, retries with backoff,
- * answers OPTIONS keepalives (Asterisk qualify).
+ * answers OPTIONS keepalives (Asterisk qualify) and NOTIFYs from the server (missed calls).
  *
  * Calls, one at a time:
  *   incoming: an INVITE with a G.722 or G.711 offer rings (180); sip_answer() sends 200 OK with
@@ -51,10 +51,13 @@ typedef struct {
     const char *name;           // the other party: display name, or the user part of its URI
     const char *ext;            // the other party's user part (e.g. "201"): what to dial to call back
     int status;                 // CALL_IDLE after a failed outgoing call: its SIP status (486 busy...); else 0
+    const char *asserted;       // outgoing: the user part of P-Asserted-Identity on the 18x/200 (the 200's wins), or ""
+    bool missed;                // CALL_IDLE: an incoming call was cancelled while ringing (not answered elsewhere)
 } sip_call_info_t;
 
 typedef void (*sip_state_cb_t)(sip_state_t state);
 typedef void (*sip_call_cb_t)(const sip_call_info_t *info);
+typedef void (*sip_missed_cb_t)(bool waiting);   // the server's <number>-missed message-waiting state
 
 typedef struct {
     const char *server;     // IP or hostname
@@ -72,6 +75,7 @@ typedef struct {
     bool srtp;              // require SRTP: offer only RTP/SAVP, refuse offers and answers without it
     sip_state_cb_t on_state; // callbacks run on the SIP task
     sip_call_cb_t on_call;
+    sip_missed_cb_t on_missed;  // NULL: missed-call notifications are answered but not passed on
 } sip_config_t;
 
 void sip_start(const sip_config_t *cfg);

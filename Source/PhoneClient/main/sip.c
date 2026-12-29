@@ -44,7 +44,8 @@ static const char *TAG = "sip";
 #define TLS_WRITE_MS    2000                // give up on a stalled TLS write
 #define KEEPALIVE_MS    30000               // TLS: a CRLF ping after this long without sending (RFC 5626 4.4.1)
 #define USER_AGENT      "User-Agent: ChalkPhone/0.2\r\n"
-#define ALLOW           "Allow: INVITE, ACK, BYE, CANCEL, OPTIONS\r\n"
+#define NOTIFY_BODY_MAX 512             // larger NOTIFY bodies get 413 (sip-user-agent section 5)
+#define ALLOW           "Allow: INVITE, ACK, BYE, CANCEL, OPTIONS, NOTIFY\r\n"
 
 typedef enum { EV_NET_UP, EV_NET_DOWN, EV_ANSWER, EV_HANGUP, EV_DIAL, EV_TEST_DROP } ev_type_t;
 typedef struct {
@@ -103,6 +104,8 @@ static struct {
     sip_media_t media;
     char name[64];              // the other party, for display and logs
     char ext[32];               // the other party's user part, for calling back
+    char asserted[32];          // outgoing: P-Asserted-Identity's user part from the 18x/200 (the real number behind "missed")
+    bool missed;                // ending: an incoming call cancelled while ringing, not answered elsewhere
     unsigned long sdp_session;
     uint8_t tx_key[30];         // our SRTP master key and salt for this call (SDES), sent in our SDP
     int64_t ring_started;
@@ -463,6 +466,7 @@ static void set_call_status(call_state_t st, const sip_media_t *media, int statu
     if (s_cfg.on_call) {
         const sip_call_info_t info = {
             .state = st, .media = media, .name = s_call.name, .ext = s_call.ext, .status = status,
+            .asserted = s_call.asserted, .missed = st == CALL_IDLE && s_call.missed,
         };
         s_cfg.on_call(&info);
     }
@@ -717,6 +721,23 @@ static void uri_user(const char *hdr, char *out, size_t n)
     }
 }
 
+/* P-Asserted-Identity's user part (sip:, sips: or tel: URI) into s_call.asserted; unchanged when there's none, so
+ * the 200's identity replaces the 18x's but a 200 without one keeps it. */
+// Verifies: DS-PHN-003 (sip-ua) [FR-CAL-027] (the real number behind "missed" becomes the redial target)
+static void take_asserted(const char *resp)
+{
+    char pai[160];
+    if (!sip_header(resp, "P-Asserted-Identity", NULL, 0, pai, sizeof(pai))) {
+        return;
+    }
+    const char *u = strstr(pai, "sip:");
+    u = u ? u + 4 : (u = strstr(pai, "sips:")) ? u + 5 : (u = strstr(pai, "tel:")) ? u + 4 : NULL;
+    int len = u ? (int)strcspn(u, "@>;") : 0;
+    if (len > 0 && len < (int)sizeof(s_call.asserted)) {
+        snprintf(s_call.asserted, sizeof(s_call.asserted), "%.*s", len, u);
+    }
+}
+
 /* Display name, or the user part of the URI, from a From header value. */
 static void caller_name(const char *from, char *out, size_t n)
 {
@@ -834,7 +855,12 @@ static void on_cancel(const char *req, const struct sockaddr_in *from)
     respond(req, from, 200, "OK", s_call.local_tag, NULL);
     if (s_call.state == CALL_RINGING && strcmp(call_id, s_call.call_id) == 0) {
         ist_respond(487, "Request Terminated", NULL, NULL);
-        end_call("caller hung up before answer");
+        // A missed call, unless another phone answered it: "Reason: SIP;cause=200;text="Call completed elsewhere""
+        char reason[128] = "";
+        sip_header(req, "Reason", NULL, 0, reason, sizeof(reason));
+        s_call.missed = strstr(reason, "cause=200") == NULL;
+        end_call(s_call.missed ? "caller hung up before answer (missed call)" : "answered elsewhere");
+        s_call.missed = false;
     }
 }
 
@@ -1014,6 +1040,7 @@ static void on_invite_response(const char *resp, int status)
             return;
         }
         if (live && (status == 180 || status == 183)) {
+            take_asserted(resp);
             sip_media_t media;
             bool early = status == 183 && parse_sdp(resp, &media);     // early media: the network's own tones
             if (early) {
@@ -1038,6 +1065,9 @@ static void on_invite_response(const char *resp, int status)
         }
         sip_header(resp, "To", "t", 0, s_call.remote_hdr, sizeof(s_call.remote_hdr));
         contact_uri(resp, s_call.remote_target, sizeof(s_call.remote_target));
+        if (live) {
+            take_asserted(resp);
+        }
         build_routes(resp, true, s_call.routes, sizeof(s_call.routes));
         send_ack_2xx();
         s_out.done_at = now_ms();
@@ -1137,6 +1167,94 @@ static void do_hangup(void)
     }
 }
 
+/* ---------- Notifications from the server ---------- */
+
+/* Value of "Name: value" in a body of header-like lines (message-summary, x-chalkphone), trimmed. */
+static bool body_field(const char *body, const char *name, char *out, size_t n)
+{
+    size_t nl = strlen(name);
+    for (const char *l = body; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        while (*l == ' ' || *l == '\t') {
+            l++;
+        }
+        if (strncasecmp(l, name, nl) == 0 && l[nl] == ':') {
+            const char *v = l + nl + 1;
+            while (*v == ' ' || *v == '\t') {
+                v++;
+            }
+            int len = (int)strcspn(v, "\r\n");
+            while (len > 0 && (v[len - 1] == ' ' || v[len - 1] == '\t')) {
+                len--;
+            }
+            snprintf(out, n, "%.*s", len, v);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A NOTIFY, answered statelessly like OPTIONS: only from our server and addressed to our number. message-summary
+ * for the <number>-missed mailbox sets or clears the missed-call flag; x-chalkphone is accepted (nothing acts on
+ * its keys yet); other events get 489. Idempotent, so a retransmission over UDP just gets another 200. */
+// Verifies: DS-PHN-003 (sip-ua) [FR-CAL-026] (missed calls from the server, including those missed while offline)
+static void on_notify(const char *req, const struct sockaddr_in *from)
+{
+    // Over TLS everything comes down the one registered connection (stray UDP is dropped before this); over
+    // UDP the source must be the server.
+    if (!s_cfg.tls && from->sin_addr.s_addr != s_server.sin_addr.s_addr) {
+        ESP_LOGW(TAG, "NOTIFY from %s refused: not the server", inet_ntoa(from->sin_addr));
+        respond(req, from, 403, "Forbidden", NULL, NULL);
+        return;
+    }
+    char ruri[160] = "", to[300] = "", ru_user[64] = "", to_user[64] = "";
+    sscanf(req, "%*s %159s", ruri);
+    sip_header(req, "To", "t", 0, to, sizeof(to));
+    uri_user(ruri, ru_user, sizeof(ru_user));
+    uri_user(to, to_user, sizeof(to_user));
+    if (strcmp(ru_user, s_cfg.user) != 0 && strcmp(to_user, s_cfg.user) != 0) {
+        ESP_LOGW(TAG, "NOTIFY for %s refused: not our number", to_user[0] ? to_user : ru_user);
+        respond(req, from, 403, "Forbidden", NULL, NULL);
+        return;
+    }
+    const char *body = strstr(req, "\r\n\r\n");
+    body = body ? body + 4 : "";
+    if (strlen(body) > NOTIFY_BODY_MAX) {
+        respond(req, from, 413, "Request Entity Too Large", NULL, NULL);
+        return;
+    }
+    char event[64];
+    if (!sip_header(req, "Event", "o", 0, event, sizeof(event))) {
+        respond(req, from, 400, "Missing Event", NULL, NULL);
+        return;
+    }
+    event[strcspn(event, " ;")] = '\0';
+    if (strcasecmp(event, "message-summary") == 0) {
+        char waiting[8] = "", account[128] = "", box[64] = "";
+        body_field(body, "Messages-Waiting", waiting, sizeof(waiting));
+        body_field(body, "Message-Account", account, sizeof(account));
+        uri_user(account, box, sizeof(box));
+        size_t ul = strlen(s_cfg.user);
+        if (strncmp(box, s_cfg.user, ul) == 0 && strcmp(box + ul, "-missed") == 0) {
+            bool yes = strcasecmp(waiting, "yes") == 0;
+            ESP_LOGI(TAG, "Missed calls: %s", yes ? "yes" : "none");
+            if (s_cfg.on_missed) {
+                s_cfg.on_missed(yes);
+            }
+        } else {
+            ESP_LOGI(TAG, "Message waiting (%s) for mailbox \"%s\": not ours to show, ignored", waiting, box);
+        }
+        respond(req, from, 200, "OK", NULL, NULL);
+    } else if (strcasecmp(event, "x-chalkphone") == 0) {
+        char v[8] = "";
+        body_field(body, "v", v, sizeof(v));
+        // Each one is a full snapshot. No key acts yet (quiet, set.*, firmware); a newer v is ignored, not refused.
+        ESP_LOGI(TAG, "ChalkPhone notification (v %s)%s", v[0] ? v : "?", strcmp(v, "1") == 0 ? "" : ": unknown version, ignored");
+        respond(req, from, 200, "OK", NULL, NULL);
+    } else {
+        respond(req, from, 489, "Bad Event", NULL, "Allow-Events: message-summary, x-chalkphone\r\n");
+    }
+}
+
 /* ---------- Dispatch ---------- */
 
 static void on_request(const char *req, const struct sockaddr_in *from)
@@ -1156,6 +1274,8 @@ static void on_request(const char *req, const struct sockaddr_in *from)
     } else if (strcmp(method, "OPTIONS") == 0) {
         // Asterisk's qualify keepalive: without a 200 the contact shows as Unreachable.
         respond(req, from, 200, "OK", NULL, ALLOW "Accept: application/sdp\r\n");
+    } else if (strcmp(method, "NOTIFY") == 0) {
+        on_notify(req, from);
     } else {
         respond(req, from, 501, "Not Implemented", NULL, NULL);
     }
