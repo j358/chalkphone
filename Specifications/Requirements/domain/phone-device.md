@@ -72,7 +72,7 @@ The handset has three buttons: the **phone button**, **+** and **−**.
 | Calling out | flashing cyan |
 | In a call | blue |
 
-**[FR-PHN-028]** A ready phone with a missed call ([FR-CAL-026](calling.md#36-missed-calls)) blinks its light green slowly (1 s on, 1 s off) instead of showing steady green. Call states still take over the light, and a phone that isn't ready shows its connection state instead.
+**[FR-PHN-028]** A ready phone with a missed call ([FR-CAL-026](calling.md#36-missed-calls)) shows green with a short dark gap (1.8 s on, 0.2 s off) instead of steady green. The rhythm differs from the needs‑setup blink, so it doesn't rely on colour alone. Call states still take over the light, and a phone that isn't ready shows its connection state instead.
 
 ---
 

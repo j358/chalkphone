@@ -43,7 +43,7 @@ Call states: `IDLE`, `RINGING` (incoming), `CALLING` (outgoing, far end not ring
 **Outgoing:**
 1. INVITE with an SDP offer: G.722, PCMU, PCMA, `ptime:20`. No `telephone-event`, because the phone doesn't send DTMF.
 2. 401/407 → ACK, resend with digest auth.
-3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `18x` or `200` and saves it as the redial target ([call-controls §2](call-controls.md#2-long-press-redial); *specified*).
+3. `180`/`183` → `RINGBACK` (local NZ ringback; early media if the server sends it). When the phone dialled `missed`, it takes the real number from `P-Asserted-Identity` on the `200` (or the `18x` if no `200` comes) and saves it as the redial target; with none, the old target stays ([call-controls §2](call-controls.md#2-long-press-redial); *specified*).
 4. `200` → ACK, `ACTIVE`.
 5. A final failure (4xx/5xx/6xx) → ACK, `IDLE` with the status; the UI plays the busy tone ([FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress)).
 6. Abandon before answer → CANCEL ([FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress)). A late `200` to a cancelled INVITE is ACKed and BYEd.
@@ -84,12 +84,19 @@ For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-faci
 
 *Specified, not built ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
 
-- **Accept NOTIFY only** when it comes on the connection the phone registered on, from its server, with the Request‑URI and `To` naming the phone's own number. Otherwise answer `403` and change nothing. `Allow` gains `NOTIFY`.
+- **A NOTIFY is handled like OPTIONS:** answered statelessly in the request switch, with no transaction kept. Handling is idempotent, so a retransmission over UDP just gets another `200`. `Allow` gains `NOTIFY`.
+- **Accept it only from the phone's own server, addressed to the phone.** Otherwise answer `403` and change nothing.
+  - **Over TLS** it must arrive on the one registered connection, which mutual TLS already proves is the server. Stray UDP is already dropped.
+  - **Over UDP** (home network) its source address must be the resolved server address.
+  - **Addressed to the phone** means the user part of the Request‑URI or `To` is the phone's number. The host is a private address, so only the user part is checked.
+- **Body:** at most 512 bytes, or `413` and nothing changes.
+- **No `Event` header:** `400` (RFC 6665).
 - **`Event: message-summary`** (RFC 3842): read `Messages-Waiting` and `Message-Account`, then answer `200`. The mailbox's suffix says what it is:
   - `<number>-missed`: the missed‑call flag ([call-controls §2](call-controls.md#2-long-press-redial)).
   - `<number>-voicemail`: allocated, ignored until voicemail exists.
-- **`Event: x-chalkphone`:** a `text/plain` body of `key: value` lines, led by `v: 1`, then `200`. Each NOTIFY is a full snapshot. Unknown keys are ignored. The allocated keys (`quiet`, `set.<setting>`, `firmware`) are ignored until their features exist. A `set.` key outside the allow‑list is ignored, and a secret is never accepted.
+- **`Event: x-chalkphone`:** a `text/plain` body of `key: value` lines, led by `v: 1`, then `200`. A body with any other `v` still gets `200` but is ignored, so a newer server never sees errors from older phones. Each NOTIFY is a full snapshot. Unknown keys are ignored. The allocated keys (`quiet`, `set.<setting>`, `firmware`) are ignored until their features exist. A `set.` key outside the allow‑list is ignored, and a secret is never accepted.
 - **Any other event:** `489 Bad Event`.
+- **Lost while disconnected:** a NOTIFY sent while TLS is down is lost, which is why both kinds are resent on registration (below).
 - **Delivery after an outage:** Asterisk resends message‑waiting state when the phone registers, and the web service resends `x-chalkphone` after each new registration. So the phone keeps no notification state of its own across a reboot.
 
 ## 6. Tests

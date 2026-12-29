@@ -48,7 +48,7 @@ on any call from caller C to dialled D:
   else (contact)     → D is 4–7 digits → target = D    else busy
   require can_call(C, target)       else congestion 3 s        -- caller's side (FR-CAL-008)
   require can_receive(target, C)    else rejection tone 3 s    -- callee's side (FR-CAL-004)
-  CONNECTEDLINE(num) = target                                  -- sent to the phone as P-Asserted-Identity (send_pai=yes on phones)
+  CONNECTEDLINE(num) = target                                  -- sent to the phone as P-Asserted-Identity (send_pai=yes, trust_id_outbound=yes on phones)
   Dial(PJSIP/target, 30); if not answered → congestion 3 s     -- both passed (FR-CAL-021)
   if target is a phone:                                        -- missed calls (specified)
     DIALSTATUS is NOANSWER, CANCEL, CHANUNAVAIL or BUSY → note_missed(target, C)
@@ -80,6 +80,7 @@ There's no trunk and no `Dial` target other than `PJSIP/<number>`, so calls neve
 
 *Specified, not built ([ADR-019](../../Decisions/ADR-019-server-notifies-phones-over-sip.md)).*
 
+- **Phones' endpoints** get `send_pai=yes` and `trust_id_outbound=yes`, so the callee's number reaches the phone on a `missed` callback ([call-controls §2](../phone-client/call-controls.md#2-long-press-redial)).
 - **Phones' AORs** get `mailboxes=<number>-missed@chalkphone` (later `,<number>-voicemail@chalkphone`), with `aggregate_mwi=no` on phones' endpoints, so each NOTIFY names one mailbox.
 - **Modules:** `res_pjsip_mwi`, `res_mwi_external` and `res_ari_mailboxes` must load. Asterisk sends the mailbox state as an unsolicited `message-summary` NOTIFY when it changes and when the phone registers.
 - **The dialplan only writes the record** (`note_missed`, `clear_missed`, [data-model §2](../database/data-model.md#2-app-schema-app)). The web service turns it into mailbox state through ARI ([management-api](management-api.md)), and sends `x-chalkphone` notifications through `PJSIPNotify`.

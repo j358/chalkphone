@@ -708,7 +708,7 @@
     "status": "implemented"
   },
   "FR-PHN-028": {
-    "title": "A ready phone with a missed call blinks green slowly",
+    "title": "A ready phone with a missed call shows green with a short dark gap (1.8 s on, 0.2 s off)",
     "label": "missed-call-light",
     "domain": "domain/phone-device.md",
     "architecture": [
