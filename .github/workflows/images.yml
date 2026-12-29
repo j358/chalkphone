@@ -93,7 +93,11 @@ jobs:
       # doesn't touch the firmware offers phones no update.
       - name: Firmware version
         id: fw
-        run: echo "version=$(git log -1 --format=%h --abbrev=7 -- Source/PhoneClient)" >> "$GITHUB_OUTPUT"
+        # Its packing script and README don't change what a phone runs.
+        run: |
+          v=$(git log -1 --format=%h --abbrev=7 -- Source/PhoneClient \
+                ':!Source/PhoneClient/release.py' ':!Source/PhoneClient/README.md')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 

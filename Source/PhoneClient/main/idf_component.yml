@@ -1,4 +1,7 @@
 dependencies:
   idf: ">=5.5"
-  espressif/led_strip: "^3"
-  espressif/usb_host_uac: "^1.5"
+# Exact versions: CI builds the firmware the web app installs (ADR-018), and the lock file alone
+# is rewritten when it doesn't match this manifest.
+  espressif/led_strip: "==3.1.1"
+  espressif/usb_host_uac: "==1.5.0"
+  espressif/cmake_utilities: "==0.5.3"     # usb_host_uac needs it; pinned so CI matches the tested build
