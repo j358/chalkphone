@@ -1,7 +1,7 @@
 # ADR-019: The Server Notifies Phones with SIP NOTIFY on Their Existing Connection
 
 ## Status
-Proposed (2026-12-29)
+Accepted (2026-12-29; revised after firmware review)
 
 ## Context
 Apart from its clock, a phone talks only to Asterisk, over the SIP connection it registers on ([sip-user-agent](../Design/phone-client/sip-user-agent.md)). It never contacts the web service. So far nothing has needed to tell a phone anything outside a call. Several planned features do:
