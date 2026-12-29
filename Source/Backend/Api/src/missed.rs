@@ -45,6 +45,7 @@ impl Ari {
             .send()
             .await
             .context("reaching Asterisk's ARI")?;
+        // 404 here means Asterisk has no mailboxes resource (res_ari_mailboxes not built or loaded).
         anyhow::ensure!(r.status().is_success(), "ARI refused the mailbox update: {}", r.status());
         Ok(())
     }
@@ -74,21 +75,21 @@ pub async fn run(pool: PgPool, args: AriArgs) {
         base: format!("http://127.0.0.1:{}/ari", args.ari_port),
         password,
     };
-    let mut failing = false;
+    // The last error logged: a repeat of it stays quiet, a different one is logged.
+    let mut last_error: Option<String> = None;
     loop {
-        match session(&pool, &ari, &mut failing).await {
-            Ok(()) => {}
-            Err(e) if !failing => {
-                tracing::warn!(error = %format!("{e:#}"), "missed-call lights: retrying every 10 s");
-                failing = true;
+        if let Err(e) = session(&pool, &ari, &mut last_error).await {
+            let e = format!("{e:#}");
+            if last_error.as_deref() != Some(e.as_str()) {
+                tracing::warn!(error = %e, "missed-call lights: retrying every 10 s");
+                last_error = Some(e);
             }
-            Err(_) => {}
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
     }
 }
 
-async fn session(pool: &PgPool, ari: &Ari, failing: &mut bool) -> anyhow::Result<()> {
+async fn session(pool: &PgPool, ari: &Ari, last_error: &mut Option<String>) -> anyhow::Result<()> {
     // Listen first, then sync, so a change made during the sync still arrives.
     let mut listener = PgListener::connect_with(pool).await?;
     listener.listen("missed").await?;
@@ -103,10 +104,8 @@ async fn session(pool: &PgPool, ari: &Ari, failing: &mut bool) -> anyhow::Result
     for (number, missed) in &phones {
         ari.set(number, *missed).await?;
     }
-    if *failing {
-        tracing::info!(phones = phones.len(), "missed-call lights: back in step");
-        *failing = false;
-    }
+    tracing::info!(phones = phones.len(), "missed-call lights: connected to ARI, every phone's mailbox set");
+    *last_error = None;
     let mut hourly = tokio::time::interval(Duration::from_secs(3600));
     hourly.tick().await;
     loop {
