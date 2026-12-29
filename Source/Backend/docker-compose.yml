@@ -66,6 +66,9 @@ services:
       WG_SUBNET: ${WG_SUBNET:-}
       WG_SIP_PORT: ${WG_SIP_PORT:-5060}
       WG_IFACE: ${WG_IFACE:-wg0}
+      # ARI on 127.0.0.1 for the web service's missed-call mailboxes (asterisk.md §4.1). Unset: ARI stays off.
+      ARI_PASSWORD: ${ARI_PASSWORD:-}
+      ARI_PORT: ${ARI_PORT:-8088}
     volumes:
       - ./Asterisk/conf:/etc/asterisk-src:ro
       - asterisk-data:/var/lib/asterisk
@@ -109,6 +112,9 @@ services:
       WG_ENDPOINT: ${WG_ENDPOINT:-}
       WG_SIP_PORT: ${WG_SIP_PORT:-5060}
       WG_DB_PASSWORD: ${WG_DB_PASSWORD:-}
+      # Missed-call lights through Asterisk's ARI on 127.0.0.1 (ADR-019). Unset: no missed-call light.
+      ARI_PASSWORD: ${ARI_PASSWORD:-}
+      ARI_PORT: ${ARI_PORT:-8088}
     volumes:
       - ./secrets/email_pepper:/run/secrets/email_pepper:ro
       - ./secrets/phone-ca:/run/secrets/phone-ca:ro

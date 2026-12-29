@@ -10,6 +10,7 @@ mod error;
 mod guard;
 mod http;
 mod links;
+mod missed;
 mod monitor;
 mod names;
 mod numbers;
@@ -61,6 +62,8 @@ enum Command {
         serve: ServeArgs,
         #[command(flatten)]
         alert: monitor::AlertArgs,
+        #[command(flatten)]
+        ari: missed::AriArgs,
     },
     /// Apply pending migrations to the app schema and exit
     Migrate {
@@ -192,6 +195,7 @@ const DIALPLAN_GRANTS: &[&str] = &[
     "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'chalkphone_dialplan') THEN CREATE ROLE chalkphone_dialplan NOLOGIN; END IF; END $$",
     "GRANT USAGE ON SCHEMA app TO chalkphone_dialplan",
     "GRANT SELECT ON app.v_kind, app.v_speed_dial, app.v_hotline, app.v_is_emergency, app.v_can_call, app.v_can_receive TO chalkphone_dialplan",
+    "GRANT EXECUTE ON FUNCTION app.note_missed(text, text), app.clear_missed(text, text), app.take_missed(text) TO chalkphone_dialplan",
 ];
 
 /// The wireguard service's role (wireguard.md §3): the peer view and its two functions, nothing else.
@@ -244,7 +248,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match Cli::parse().command {
-        Command::Serve { db, dialplan, pepper, sip, ca, site, serve, alert } => {
+        Command::Serve { db, dialplan, pepper, sip, ca, site, serve, alert, ari } => {
             let pool = connect(&db).await?;
             MIGRATOR.run(&pool).await.context("running migrations")?;
             enable_dialplan_login(&pool, &dialplan).await?;
@@ -269,6 +273,7 @@ async fn main() -> anyhow::Result<()> {
                 None => {}
             }
             tokio::spawn(monitor::run(pool.clone(), alert));
+            tokio::spawn(missed::run(pool.clone(), ari));
             let state = http::AppState {
                 pool,
                 ca: ca.map(Arc::new),

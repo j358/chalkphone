@@ -91,7 +91,7 @@ For an internet‑facing server ([ADR-007](../../Decisions/ADR-007-internet-faci
   - **Addressed to the phone** means the user part of the Request‑URI or `To` is the phone's number. The host is a private address, so only the user part is checked.
 - **Body:** at most 512 bytes, or `413` and nothing changes.
 - **No `Event` header:** `400` (RFC 6665).
-- **`Event: message-summary`** (RFC 3842): read `Messages-Waiting` and `Message-Account`, then answer `200`. The mailbox's suffix says what it is:
+- **`Event: message-summary`** (RFC 3842): read `Messages-Waiting` and `Message-Account` (a URI such as `sip:<number>-missed@<server>`, [asterisk §4.1](../backend/asterisk.md#41-notifications-to-phones)), then answer `200`. A NOTIFY without `Message-Account` is ignored. The user part of the account says which mailbox it is:
   - `<number>-missed`: the missed‑call flag ([call-controls §2](call-controls.md#2-long-press-redial)).
   - `<number>-voicemail`: allocated, ignored until voicemail exists.
 - **`Event: x-chalkphone`:** a `text/plain` body of `key: value` lines, led by `v: 1`, then `200`. A body with any other `v` still gets `200` but is ignored, so a newer server never sees errors from older phones. Each NOTIFY is a full snapshot. Unknown keys are ignored. The allocated keys (`quiet`, `set.<setting>`, `firmware`) are ignored until their features exist. A `set.` key outside the allow‑list is ignored, and a secret is never accepted.

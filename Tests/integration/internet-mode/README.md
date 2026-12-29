@@ -9,7 +9,8 @@ Checks a server in `SIP_MODE=internet` against the verification plan in [tls-and
 - phones get their certificates from the setup endpoint, keeping their own key's curve, and register over mutual TLS;
 - a call without SRTP is refused before it reaches anyone, and a call with SRTP connects with SRTP on both legs;
 - a turned-off account can't register or be called, and registers again once turned on;
-- a phone that stops registering is reported to the alert URL, and again when it's back (FR-OPS-005).
+- a phone that stops registering is reported to the alert URL, and again when it's back (FR-OPS-005);
+- a call to an offline phone is a missed call: the phone gets a message‑waiting NOTIFY for its `-missed` mailbox when it registers, dialling `missed` calls the caller back with their number in P‑Asserted‑Identity, and the light clears (ADR-019).
 
 ```sh
 Tests/integration/internet-mode/run.sh            # images for this checkout's commit
