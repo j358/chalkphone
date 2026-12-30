@@ -57,7 +57,7 @@ export function AccountPage({ kind }: { kind: Kind }) {
       <NameEditor number={number} className="-mt-3 mb-4" />
       <div className="grid gap-5 md:grid-cols-2 md:items-start">
         <div className="flex flex-col gap-5">
-          {kind === 'phone' && <SetupPanel number={number} certNotAfter={account.cert_not_after} />}
+          {kind === 'phone' && <SetupPanel number={number} certNotAfter={account.cert_not_after} firmware={account.firmware} />}
           {kind === 'phone' && <HotlinePanel account={account} grants={grants} />}
           {kind === 'phone' && <SpeedDialsPanel phone={number} grants={grants} />}
           {kind === 'contact' && <AppSetupPanel number={number} />}

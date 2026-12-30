@@ -1,6 +1,6 @@
 # SIP User Agent (DS-PHN-003)
 
-> **Realises:** [FR-CAL-005](../../Requirements/domain/calling.md#2-incoming-calls), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-018](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-019](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-020](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-016](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity), [FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure), [FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls), [FR-CAL-026](../../Requirements/domain/calling.md#36-missed-calls), [FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls)
+> **Realises:** [FR-CAL-005](../../Requirements/domain/calling.md#2-incoming-calls), [FR-CAL-014](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-015](../../Requirements/domain/calling.md#35-call-progress), [FR-CAL-018](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-019](../../Requirements/domain/calling.md#5-established-calls), [FR-CAL-020](../../Requirements/domain/calling.md#5-established-calls), [FR-PHN-016](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity), [FR-PHN-018](../../Requirements/domain/phone-device.md#6-connectivity), [FR-SEC-008](../../Requirements/domain/security-and-privacy.md#2-exposure), [FR-SEC-010](../../Requirements/domain/security-and-privacy.md#3-privacy-of-calls), [FR-CAL-026](../../Requirements/domain/calling.md#36-missed-calls), [FR-CAL-027](../../Requirements/domain/calling.md#36-missed-calls), [FR-PHN-029](../../Requirements/domain/phone-device.md#7-setup)
 >
 > **Decision basis:** [ADR-004 Custom SIP user agent](../../Decisions/ADR-004-custom-sip-user-agent.md)
 
@@ -27,6 +27,7 @@ A small SIP user agent over UDP (`sip.c`, `sip_msg.c`, `digest.c`, `wifi.c`), wi
 - Transaction retransmits per RFC 3261: T1 500 ms, T2 4 s, give up at 32 s.
 - Failed or unanswered register: backoff from 5 s to 60 s. After a refusal: retry every 60 s.
 - Answers the server's OPTIONS keepalives (Asterisk `qualify_frequency` 30 s).
+- Every request and response carries `User-Agent: ChalkPhone/<firmware version>`, the version `SETUP` reports ([device-setup §5](device-setup.md#5-installing-firmware)). Asterisk keeps the REGISTER's in `ps_contacts.user_agent`, and the management API reads the version from there ([FR-PHN-029](../../Requirements/domain/phone-device.md#7-setup)). *To come: the firmware still sends `ChalkPhone/0.2`.*
 
 Evidence for [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity): 11.5 h overnight (2026‑10‑04), 166 refreshes, no failures, Asterisk showed the phone `Avail` at every 5‑minute check, keepalive round trip median 83 ms.
 

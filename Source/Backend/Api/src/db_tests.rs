@@ -747,19 +747,20 @@ async fn tunnel_file_downloads_under_its_name() {
 }
 
 // Tests: DS-MGT-001 (management-api) [FR-MGT-003] (registered while Asterisk holds an unexpired registration)
+// Tests: DS-MGT-001 (management-api) [FR-PHN-029] (the firmware version from a live ChalkPhone User-Agent, else none)
 #[tokio::test]
 async fn phones_show_whether_they_are_registered() {
     let Some(pool) = db().await else { return };
     let (h, _) = household(&pool).await;
     let p = accounts::add(&pool, h, Kind::Phone, &sip()).await.unwrap();
-    let registered = || async {
-        accounts::list(&pool, h, Kind::Phone).await.unwrap().into_iter().find(|a| a.number == p.number).unwrap().registered
-    };
+    let get = || async { accounts::list(&pool, h, Kind::Phone).await.unwrap().into_iter().find(|a| a.number == p.number).unwrap() };
+    let registered = || async { get().await.registered };
     assert!(!registered().await);
+    assert_eq!(get().await.firmware, None);
     let id = format!("{};@test", p.number);
     sqlx::query(
-        "INSERT INTO public.ps_contacts (id, uri, expiration_time, endpoint)
-         VALUES ($1, 'sip:x@192.0.2.9', extract(epoch FROM now())::bigint + 300, $2)",
+        "INSERT INTO public.ps_contacts (id, uri, expiration_time, endpoint, user_agent)
+         VALUES ($1, 'sip:x@192.0.2.9', extract(epoch FROM now())::bigint + 300, $2, 'ChalkPhone/5506b1a')",
     )
     .bind(&id)
     .bind(&p.number)
@@ -767,12 +768,23 @@ async fn phones_show_whether_they_are_registered() {
     .await
     .unwrap();
     assert!(registered().await);
+    assert_eq!(get().await.firmware.as_deref(), Some("5506b1a"));
+    for other in ["ChalkPhone/0.2 extra", "Linphone/5.2", "ChalkPhone/", "chalkphone/5506b1a"] {
+        sqlx::query("UPDATE public.ps_contacts SET user_agent = $2 WHERE id = $1")
+            .bind(&id)
+            .bind(other)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(get().await.firmware, None, "{other}");
+    }
     sqlx::query("UPDATE public.ps_contacts SET expiration_time = extract(epoch FROM now())::bigint - 1 WHERE id = $1")
         .bind(&id)
         .execute(&pool)
         .await
         .unwrap();
     assert!(!registered().await, "an expired registration doesn't count");
+    assert_eq!(get().await.firmware, None);
     sqlx::query("DELETE FROM public.ps_contacts WHERE id = $1").bind(&id).execute(&pool).await.unwrap();
 }
 

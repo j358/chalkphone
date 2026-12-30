@@ -38,6 +38,9 @@ pub struct Account {
     /// The device holds a live registration with Asterisk (`ps_contacts`). A device that went quiet stays
     /// registered until its registration runs out: up to 5 minutes for a ChalkPhone.
     pub registered: bool,
+    /// The firmware version a ChalkPhone gave in its live registration (`User-Agent: ChalkPhone/<version>`,
+    /// sip-user-agent §2). None when it isn't registered, or for anything that isn't a ChalkPhone.
+    pub firmware: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -94,11 +97,15 @@ async fn owned_phone(pool: &PgPool, household: Uuid, number: &str) -> AppResult<
 }
 
 // Verifies: DS-MGT-001 (management-api) [FR-MGT-003] (each account says whether its device is registered now)
+// Verifies: DS-MGT-001 (management-api) [FR-PHN-029] (a registered ChalkPhone's firmware version, from its User-Agent)
 pub async fn list(pool: &PgPool, household: Uuid, kind: Kind) -> AppResult<Vec<Account>> {
     Ok(sqlx::query_as(
         "SELECT a.number, a.kind, a.enabled, a.hotline, a.cert_not_after,
                 EXISTS (SELECT 1 FROM public.ps_contacts c
-                         WHERE c.endpoint = a.number AND c.expiration_time > extract(epoch FROM now())::bigint) AS registered
+                         WHERE c.endpoint = a.number AND c.expiration_time > extract(epoch FROM now())::bigint) AS registered,
+                (SELECT substring(c.user_agent FROM '^ChalkPhone/([0-9A-Za-z._-]{1,40})$') FROM public.ps_contacts c
+                  WHERE c.endpoint = a.number AND c.expiration_time > extract(epoch FROM now())::bigint
+                  ORDER BY c.expiration_time DESC LIMIT 1) AS firmware
            FROM app.accounts a
           WHERE a.household_id = $1 AND a.kind = $2 ORDER BY a.created_at",
     )
@@ -220,7 +227,7 @@ pub async fn add(pool: &PgPool, household: Uuid, kind: Kind, sip: &SipArgs) -> A
         .await?;
     write_realtime(&mut tx, &number, kind, sip, &crypto::sip_password()).await?;
     tx.commit().await?;
-    Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None, cert_not_after: None, registered: false })
+    Ok(Account { number, kind: kind.as_str().into(), enabled: true, hotline: None, cert_not_after: None, registered: false, firmware: None })
 }
 
 /// Issues a new SIP password, returned once. The previous device's password stops working.

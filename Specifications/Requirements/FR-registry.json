@@ -405,6 +405,533 @@
     "tests": [],
     "status": "implemented"
   },
+  "FR-MGT-001": {
+    "title": "Parent signs in with email and password; everything else requires a signed-in parent",
+    "label": "sign-in",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-002": {
+    "title": "Parent can add another parent or guardian login",
+    "label": "add-parent",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-003": {
+    "title": "Parent adds, names, removes phones; number and SIP password assigned",
+    "label": "manage-phones",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-004": {
+    "title": "Parent adds, names, removes contacts; number and SIP password assigned",
+    "label": "manage-contacts",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-005": {
+    "title": "Removed phone or contact stops registering within 5 s and leaves all allow-lists and links",
+    "label": "remove-effect",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-006": {
+    "title": "Contact's softphone is set up from the web app by QR code or link; tunnel first on an internet-facing server",
+    "label": "qr-provisioning",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003",
+      "DS-SEC-004"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-MGT-007": {
+    "title": "Parent sets can_call and can_receive for their own side of each linked pair",
+    "label": "allow-list-edit",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-008": {
+    "title": "Allow-list changes take effect on the next call with no restart",
+    "label": "allow-list-live",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-CAL-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
+  "FR-MGT-009": {
+    "title": "Parent sets each phone's hotline to a callable party",
+    "label": "hotline-edit",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-010": {
+    "title": "Parent assigns up to 20 speed dials (1-3 digits) per phone; emergency numbers excluded",
+    "label": "speed-dial-edit",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-011": {
+    "title": "Parent can start 'call now' from a phone's page",
+    "label": "call-now-ui",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-012": {
+    "title": "Every phone and contact has a 4-digit (up to 7) server-wide number, never reused",
+    "label": "account-number",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Database",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-013": {
+    "title": "Parent makes a share link offering one account with its allowed directions",
+    "label": "share-link-make",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-014": {
+    "title": "Share link accepted once, by another household, within 7 days",
+    "label": "share-link-once",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-015": {
+    "title": "Accepting links the offered account to a chosen account and sets the acceptor's side",
+    "label": "share-link-accept",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-016": {
+    "title": "Share link can carry a suggested name the server never receives",
+    "label": "share-link-name",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-017": {
+    "title": "Either household can remove a link; calls refused and cross-link dials cleared",
+    "label": "unlink",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-018": {
+    "title": "Reopening an accepted share link restores its suggested name",
+    "label": "share-link-rename",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Frontend",
+      "Backend/Api"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-019": {
+    "title": "A household's names are shown only to its own signed-in parents",
+    "label": "names-private",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-020": {
+    "title": "Password reset clears the household's names; accounts show numbers, routing unchanged",
+    "label": "reset-clears-names",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Database"
+    ],
+    "design": [
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-021": {
+    "title": "Forgotten password reset by a single-use 24 h link issued by an admin; no email",
+    "label": "password-reset",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-022": {
+    "title": "Admin creates a household and first parent; single-use 72 h first-login link or code",
+    "label": "admin-create-household",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-023": {
+    "title": "Admin removes a household; its accounts stop within 5 s and leave all allow-lists and links",
+    "label": "admin-remove-household",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-024": {
+    "title": "Admin removes a parent login, never a household's last one",
+    "label": "admin-remove-parent",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-025": {
+    "title": "Separate admin logins; first made on the command line; every function on CLI and admin pages",
+    "label": "admin-logins",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-026": {
+    "title": "Admin sees routing data only, never names or emails",
+    "label": "admin-routing-only",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-027": {
+    "title": "Signed-in password change: current password, new twice; names kept; other sign-ins end",
+    "label": "password-change",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-MGT-028": {
+    "title": "Signed-in email change: password, new address twice; unique; other sign-ins end; no email sent",
+    "label": "email-change",
+    "domain": "domain/management.md",
+    "architecture": [
+      "Backend/Api",
+      "Frontend",
+      "Database"
+    ],
+    "design": [
+      "DS-MGT-001",
+      "DS-MGT-002",
+      "DS-MGT-003",
+      "DS-SEC-003"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-001": {
+    "title": "Nightly database backup, at least 14 kept",
+    "label": "nightly-backup",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Database"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-OPS-002": {
+    "title": "A backup has been restored and calls work against it",
+    "label": "restore-tested",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Database"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "partial"
+  },
+  "FR-OPS-003": {
+    "title": "Internet-facing server: one script builds it from a bare Debian image",
+    "label": "cloud-init",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Backend/Asterisk",
+      "Database"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-004": {
+    "title": "Moving the server needs no reflash and no device change beyond DNS",
+    "label": "host-move",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "PhoneClient",
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "specified"
+  },
+  "FR-OPS-005": {
+    "title": "Internet-facing server: operator alerted within 15 min when a phone drops registration",
+    "label": "registration-alert",
+    "domain": "domain/operations.md",
+    "architecture": [
+      "Backend/Asterisk"
+    ],
+    "design": [
+      "DS-OPS-001"
+    ],
+    "tests": [],
+    "status": "implemented"
+  },
   "FR-PHN-001": {
     "title": "Works with a directly plugged USB-C handset, models 0B21 and 0B23",
     "label": "handset-support",
@@ -775,465 +1302,22 @@
     "tests": [],
     "status": "implemented"
   },
-  "FR-MGT-001": {
-    "title": "Parent signs in with email and password; everything else requires a signed-in parent",
-    "label": "sign-in",
-    "domain": "domain/management.md",
+  "FR-PHN-029": {
+    "title": "A phone reports its firmware version when it connects; the phone page shows it and notes when the server offers a different one",
+    "label": "firmware-reported",
+    "domain": "domain/phone-device.md",
     "architecture": [
+      "PhoneClient",
       "Backend/Api",
       "Frontend"
     ],
     "design": [
-      "DS-MGT-001",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-002": {
-    "title": "Parent can add another parent or guardian login",
-    "label": "add-parent",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-003": {
-    "title": "Parent adds, names, removes phones; number and SIP password assigned",
-    "label": "manage-phones",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-004": {
-    "title": "Parent adds, names, removes contacts; number and SIP password assigned",
-    "label": "manage-contacts",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-005": {
-    "title": "Removed phone or contact stops registering within 5 s and leaves all allow-lists and links",
-    "label": "remove-effect",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Backend/Asterisk",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-006": {
-    "title": "Contact's softphone is set up from the web app by QR code or link; tunnel first on an internet-facing server",
-    "label": "qr-provisioning",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-003",
-      "DS-SEC-004"
+      "DS-PHN-003",
+      "DS-PHN-005",
+      "DS-MGT-001"
     ],
     "tests": [],
     "status": "partial"
-  },
-  "FR-MGT-007": {
-    "title": "Parent sets can_call and can_receive for their own side of each linked pair",
-    "label": "allow-list-edit",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-008": {
-    "title": "Allow-list changes take effect on the next call with no restart",
-    "label": "allow-list-live",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Asterisk",
-      "Database"
-    ],
-    "design": [
-      "DS-CAL-001",
-      "DS-MGT-002"
-    ],
-    "tests": [],
-    "status": "implemented"
-  },
-  "FR-MGT-009": {
-    "title": "Parent sets each phone's hotline to a callable party",
-    "label": "hotline-edit",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-010": {
-    "title": "Parent assigns up to 20 speed dials (1-3 digits) per phone; emergency numbers excluded",
-    "label": "speed-dial-edit",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-011": {
-    "title": "Parent can start 'call now' from a phone's page",
-    "label": "call-now-ui",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-012": {
-    "title": "Every phone and contact has a 4-digit (up to 7) server-wide number, never reused",
-    "label": "account-number",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Database",
-      "Frontend"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-013": {
-    "title": "Parent makes a share link offering one account with its allowed directions",
-    "label": "share-link-make",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-014": {
-    "title": "Share link accepted once, by another household, within 7 days",
-    "label": "share-link-once",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-015": {
-    "title": "Accepting links the offered account to a chosen account and sets the acceptor's side",
-    "label": "share-link-accept",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-016": {
-    "title": "Share link can carry a suggested name the server never receives",
-    "label": "share-link-name",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Frontend"
-    ],
-    "design": [
-      "DS-MGT-003",
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-017": {
-    "title": "Either household can remove a link; calls refused and cross-link dials cleared",
-    "label": "unlink",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-018": {
-    "title": "Reopening an accepted share link restores its suggested name",
-    "label": "share-link-rename",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Frontend",
-      "Backend/Api"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-003",
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-019": {
-    "title": "A household's names are shown only to its own signed-in parents",
-    "label": "names-private",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-003",
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-020": {
-    "title": "Password reset clears the household's names; accounts show numbers, routing unchanged",
-    "label": "reset-clears-names",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Database"
-    ],
-    "design": [
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-021": {
-    "title": "Forgotten password reset by a single-use 24 h link issued by an admin; no email",
-    "label": "password-reset",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003",
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-027": {
-    "title": "Signed-in password change: current password, new twice; names kept; other sign-ins end",
-    "label": "password-change",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003",
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-028": {
-    "title": "Signed-in email change: password, new address twice; unique; other sign-ins end; no email sent",
-    "label": "email-change",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003",
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-025": {
-    "title": "Separate admin logins; first made on the command line; every function on CLI and admin pages",
-    "label": "admin-logins",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-022": {
-    "title": "Admin creates a household and first parent; single-use 72 h first-login link or code",
-    "label": "admin-create-household",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003",
-      "DS-SEC-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-023": {
-    "title": "Admin removes a household; its accounts stop within 5 s and leave all allow-lists and links",
-    "label": "admin-remove-household",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-024": {
-    "title": "Admin removes a parent login, never a household's last one",
-    "label": "admin-remove-parent",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend",
-      "Database"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-002",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-MGT-026": {
-    "title": "Admin sees routing data only, never names or emails",
-    "label": "admin-routing-only",
-    "domain": "domain/management.md",
-    "architecture": [
-      "Backend/Api",
-      "Frontend"
-    ],
-    "design": [
-      "DS-MGT-001",
-      "DS-MGT-003"
-    ],
-    "tests": [],
-    "status": "specified"
   },
   "FR-SEC-001": {
     "title": "Every SIP account has its own random password of at least 128 bits",
@@ -1362,19 +1446,6 @@
     ],
     "tests": [],
     "status": "implemented"
-  },
-  "FR-SEC-020": {
-    "title": "Admin pages on their own listener, loopback-only by default",
-    "label": "admin-listener",
-    "domain": "domain/security-and-privacy.md",
-    "architecture": [
-      "Backend/Api"
-    ],
-    "design": [
-      "DS-MGT-001"
-    ],
-    "tests": [],
-    "status": "specified"
   },
   "FR-SEC-010": {
     "title": "Internet-facing server: call audio is SRTP-encrypted on every leg",
@@ -1520,72 +1591,18 @@
     "tests": [],
     "status": "specified"
   },
-  "FR-OPS-001": {
-    "title": "Nightly database backup, at least 14 kept",
-    "label": "nightly-backup",
-    "domain": "domain/operations.md",
+  "FR-SEC-020": {
+    "title": "Admin pages on their own listener, loopback-only by default",
+    "label": "admin-listener",
+    "domain": "domain/security-and-privacy.md",
     "architecture": [
-      "Database"
+      "Backend/Api"
     ],
     "design": [
-      "DS-OPS-001"
-    ],
-    "tests": [],
-    "status": "partial"
-  },
-  "FR-OPS-002": {
-    "title": "A backup has been restored and calls work against it",
-    "label": "restore-tested",
-    "domain": "domain/operations.md",
-    "architecture": [
-      "Database"
-    ],
-    "design": [
-      "DS-OPS-001"
-    ],
-    "tests": [],
-    "status": "partial"
-  },
-  "FR-OPS-003": {
-    "title": "Internet-facing server: one script builds it from a bare Debian image",
-    "label": "cloud-init",
-    "domain": "domain/operations.md",
-    "architecture": [
-      "Backend/Asterisk",
-      "Database"
-    ],
-    "design": [
-      "DS-OPS-001"
+      "DS-MGT-001"
     ],
     "tests": [],
     "status": "specified"
-  },
-  "FR-OPS-004": {
-    "title": "Moving the server needs no reflash and no device change beyond DNS",
-    "label": "host-move",
-    "domain": "domain/operations.md",
-    "architecture": [
-      "PhoneClient",
-      "Backend/Asterisk"
-    ],
-    "design": [
-      "DS-OPS-001"
-    ],
-    "tests": [],
-    "status": "specified"
-  },
-  "FR-OPS-005": {
-    "title": "Internet-facing server: operator alerted within 15 min when a phone drops registration",
-    "label": "registration-alert",
-    "domain": "domain/operations.md",
-    "architecture": [
-      "Backend/Asterisk"
-    ],
-    "design": [
-      "DS-OPS-001"
-    ],
-    "tests": [],
-    "status": "implemented"
   },
   "FR-SEC-021": {
     "title": "Internet-facing web app: sign-in and setup-code guessing limited per address and per account",

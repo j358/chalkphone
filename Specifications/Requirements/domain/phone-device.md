@@ -104,6 +104,8 @@ The handset has three buttons: the **phone button**, **+** and **−**.
 
 **[FR-PHN-027]** An install or update that fails or is interrupted can be retried until it works; it never leaves the board unrecoverable.
 
+**[FR-PHN-029]** A phone reports its firmware version to its server when it connects. A parent sees it on the phone's page, with a note when the server offers a different version, without plugging the phone in.
+
 ---
 
 ## 8. Deferred
