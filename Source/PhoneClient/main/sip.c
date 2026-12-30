@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -29,6 +30,27 @@
 
 static const char *TAG = "sip";
 
+/* The built firmware version (ESP-IDF's PROJECT_VER, as the SETUP reply gives it) for User-Agent, kept to
+ * [0-9A-Za-z._-] so it can't break the header. */
+static const char *fw_version(void)
+{
+    static char v[33];
+    if (!v[0]) {
+        const char *src = esp_app_get_description()->version;
+        size_t n = 0;
+        for (; *src && n < sizeof(v) - 1; src++) {
+            char c = *src;
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '_' || c == '-') {
+                v[n++] = c;
+            }
+        }
+        if (!n) {
+            strcpy(v, "unknown");
+        }
+    }
+    return v;
+}
+
 #define TIME_KNOWN      1767225600          // 2026-01-01: a clock before this is still at its 1970 start
 #define SIP_BUF         4096                // an INVITE with SDP is ~1.2 KB; leave room
 #define T1_MS           500                 // RFC 3261 retransmit timers (UDP)
@@ -43,7 +65,7 @@ static const char *TAG = "sip";
 #define TLS_CONNECT_MS  10000
 #define TLS_WRITE_MS    2000                // give up on a stalled TLS write
 #define KEEPALIVE_MS    30000               // TLS: a CRLF ping after this long without sending (RFC 5626 4.4.1)
-#define USER_AGENT      "User-Agent: ChalkPhone/0.2\r\n"
+#define USER_AGENT      "User-Agent: ChalkPhone/%s\r\n"     // + fw_version(): the built firmware version (FR-PHN-029)
 #define NOTIFY_BODY_MAX 512             // larger NOTIFY bodies get 413 (sip-user-agent section 5)
 #define ALLOW           "Allow: INVITE, ACK, BYE, CANCEL, OPTIONS, NOTIFY\r\n"
 
@@ -319,7 +341,7 @@ static void send_register(const char *auth_line)
         s_reg.cseq,
         s_cfg.user, s_local_ip, local_port(), contact_params(),
         s_cfg.expires,
-        auth_line ? auth_line : "");
+        auth_line ? auth_line : "", fw_version());
     ctx_start(&s_reg, &s_server);
 }
 
@@ -443,7 +465,7 @@ static int build_response(const char *req, int code, const char *reason, const c
     n += sip_copy_headers(req, "Call-ID", "i", out + n, size - n);
     n += sip_copy_headers(req, "CSeq", NULL, out + n, size - n);
     int blen = body ? (int)strlen(body) : 0;
-    n += snprintf(out + n, size - n, "%s" USER_AGENT "%sContent-Length: %d\r\n\r\n%s", extra ? extra : "",
+    n += snprintf(out + n, size - n, "%s" USER_AGENT "%sContent-Length: %d\r\n\r\n%s", extra ? extra : "", fw_version(),
                   body ? "Content-Type: application/sdp\r\n" : "", blen, body ? body : "");
     return n;
 }
@@ -903,7 +925,7 @@ static void send_bye(void)
         s_call.local_hdr,
         s_call.remote_hdr,
         s_call.call_id,
-        s_bye.cseq);
+        s_bye.cseq, fw_version());
     ctx_start(&s_bye, &s_call.peer);
 }
 
@@ -939,7 +961,7 @@ static void send_invite(const char *auth_line)
         s_out.call_id,
         s_out.cseq,
         s_cfg.user, s_local_ip, local_port(), contact_params(),
-        auth_line ? auth_line : "",
+        auth_line ? auth_line : "", fw_version(),
         (int)strlen(sdp), sdp);
     ctx_start(&s_inv, &s_server);
 }
@@ -959,7 +981,7 @@ static void send_ack_non2xx(const char *resp)
         "CSeq: %lu ACK\r\n"
         USER_AGENT
         "Content-Length: 0\r\n\r\n",
-        s_out.uri, tp(), s_local_ip, local_port(), s_out.branch, s_out.from_hdr, to, s_out.call_id, s_out.cseq);
+        s_out.uri, tp(), s_local_ip, local_port(), s_out.branch, s_out.from_hdr, to, s_out.call_id, s_out.cseq, fw_version());
     send_raw(msg, n, &s_server);
 }
 
@@ -981,7 +1003,7 @@ static void send_ack_2xx(void)
         "Content-Length: 0\r\n\r\n",
         s_call.remote_target[0] ? s_call.remote_target : s_out.uri,
         tp(), s_local_ip, local_port(), branch,
-        s_call.routes, s_call.local_hdr, s_call.remote_hdr, s_call.call_id, s_out.cseq);
+        s_call.routes, s_call.local_hdr, s_call.remote_hdr, s_call.call_id, s_out.cseq, fw_version());
     send_raw(s_out.ack, s_out.ack_len, &s_server);
 }
 
@@ -1001,7 +1023,7 @@ static void send_cancel(void)
         USER_AGENT
         "Content-Length: 0\r\n\r\n",
         s_out.uri, tp(), s_local_ip, local_port(), s_out.branch, s_out.from_hdr, s_out.to_hdr, s_out.call_id,
-        s_out.cseq);
+        s_out.cseq, fw_version());
     ctx_start(&s_cancel, &s_server);
     s_out.cancel_pending = false;
     s_out.done_at = now_ms();
