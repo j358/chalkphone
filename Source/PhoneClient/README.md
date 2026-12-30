@@ -7,13 +7,14 @@ ESP32‑S3 firmware for the ChalkPhone device (ESP‑IDF). Design: [Design/phone
 ```bash
 cp main/secrets.example.h main/secrets.h     # once; fill in Wi-Fi and SIP account (gitignored)
 idf.py set-target esp32s3                     # once
-idf.py menuconfig                             # ChalkPhone → SIP server address (required; the build fails until set)
+idf.py menuconfig                             # ChalkPhone → SIP server address (optional: a phone set up over USB has its own)
 idf.py build flash monitor
 ```
 
 - `sdkconfig` is generated and gitignored; settings that matter are in `sdkconfig.defaults` and `main/Kconfig.projbuild`.
 - Always build optimised (`CONFIG_COMPILER_OPTIMIZATION_PERF`, already in the defaults); audio needs it.
 - The SIP account comes from `Source/Backend/scripts/account.sh add 101 "ChalkPhone 1"` on the server.
+- **Releases:** CI builds this firmware into the web image, and the phone setup page installs or updates it over USB ([device-setup §5](../../Specifications/Design/phone-client/device-setup.md#5-installing-firmware)). The version is the last commit that touched this directory, written to `version.txt`; `release.py build <dir>` packs a build with its `manifest.json`.
 
 ## Hardware
 
