@@ -44,7 +44,8 @@
       "FR-SEC-008",
       "FR-SEC-010",
       "FR-CAL-026",
-      "FR-CAL-027"
+      "FR-CAL-027",
+      "FR-PHN-029"
     ],
     "status": "implemented"
   },
@@ -90,7 +91,8 @@
       "FR-PHN-026",
       "FR-PHN-027",
       "FR-SEC-018",
-      "FR-SEC-019"
+      "FR-SEC-019",
+      "FR-PHN-029"
     ],
     "status": "partial"
   },
@@ -222,7 +224,8 @@
       "FR-SEC-020",
       "FR-SEC-021",
       "FR-CAL-026",
-      "FR-CAL-028"
+      "FR-CAL-028",
+      "FR-PHN-029"
     ],
     "status": "partial"
   },

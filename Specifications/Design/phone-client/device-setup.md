@@ -1,6 +1,6 @@
 # Device Setup over USB Serial (DS-PHN-005)
 
-> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-PHN-024 to FR-PHN-027](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets)
+> **Realises:** [FR-PHN-018 to FR-PHN-022](../../Requirements/domain/phone-device.md#7-setup), [FR-PHN-024 to FR-PHN-027](../../Requirements/domain/phone-device.md#7-setup), [FR-SEC-018, FR-SEC-019](../../Requirements/domain/security-and-privacy.md#4-provisioning-secrets), [FR-PHN-029](../../Requirements/domain/phone-device.md#7-setup)
 >
 > **Decision basis:** [ADR-013 Phone setup from the browser](../../Decisions/ADR-013-phone-setup-from-browser.md), [ADR-018 Firmware from the browser](../../Decisions/ADR-018-firmware-from-the-browser.md)
 >
@@ -115,6 +115,7 @@ Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong t
   - **After writing:** each region is verified against its SHA‑256.
   - **Afterwards:** the board restarts, and the page sends `SETUP` again to read the new version.
 - **Failure:** the page says what failed and offers **Try again**. The ROM bootloader is never overwritten, so a retry always works, even after an interrupted bootloader write. If the bridge can't reach boot mode, the page says to hold **BOOT** while plugging in.
+- **Without the cable:** a phone reports its version when it registers ([sip-user-agent §2](sip-user-agent.md#2-registration)), and its page in the web app shows it, with a note to set it up over USB when the server offers a different version (FR-PHN-029).
 - **After an install:** a board with no ChalkPhone settings blinks white, and the page goes on to setup ([§1](#1-flow)). A board that had settings keeps them and connects as before.
 
 ## 6. Tests

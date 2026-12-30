@@ -11,6 +11,8 @@ export const Account = z.object({
   cert_not_after: z.string().nullable(),
   /** The device holds a live registration with the server; a phone that went quiet shows for up to 5 minutes more. */
   registered: z.boolean().default(false),
+  /** The firmware version a registered ChalkPhone reported (sip-user-agent.md §2); null otherwise. */
+  firmware: z.string().nullable().default(null),
 })
 export type Account = z.infer<typeof Account>
 

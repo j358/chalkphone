@@ -1,6 +1,6 @@
 # Management API (DS-MGT-001)
 
-> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-028](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-CAL-026, FR-CAL-028](../../Requirements/domain/calling.md#36-missed-calls), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020, FR-SEC-021](../../Requirements/domain/security-and-privacy.md)
+> **Realises:** [FR-MGT-001 to FR-MGT-015, FR-MGT-017, FR-MGT-019, FR-MGT-021 to FR-MGT-028](../../Requirements/domain/management.md), [FR-CAL-016, FR-CAL-017](../../Requirements/domain/calling.md#4-call-now), [FR-CAL-026, FR-CAL-028](../../Requirements/domain/calling.md#36-missed-calls), [FR-SEC-001, FR-SEC-003, FR-SEC-004, FR-SEC-012, FR-SEC-014, FR-SEC-020, FR-SEC-021](../../Requirements/domain/security-and-privacy.md), [FR-PHN-029](../../Requirements/domain/phone-device.md#7-setup)
 >
 > **Decision basis:** [ADR-005 Management app stack](../../Decisions/ADR-005-management-app-stack.md), [ADR-011 One network per server](../../Decisions/ADR-011-one-network-per-server.md), [ADR-012 Minimal account data](../../Decisions/ADR-012-minimal-account-data.md), [ADR-014 Admin‑managed households](../../Decisions/ADR-014-admin-managed-households.md)
 >
@@ -53,7 +53,7 @@ Accounts are addressed by number.
 | POST | `/api/first-login/{token}` | Set the password. First login creates the household key; a reset replaces it and clears the household's names |
 | GET/POST | `/api/parents` | List parents; make an invite (the browser adds the secret to the link's fragment) |
 | POST | `/api/invites/{token}` | Accept an invite with the fragment secret and a password |
-| GET/POST | `/api/phones` | List, add phones. Each account in a list carries `registered`: an unexpired registration in `ps_contacts`, as the registration alert reads it. A phone that goes quiet stays registered until its registration runs out, up to 5 minutes; ARI's endpoint state (qualify every 30 s) would be quicker, and can replace it once the service uses ARI for "call now" |
+| GET/POST | `/api/phones` | List, add phones. Each account in a list carries `registered`: an unexpired registration in `ps_contacts`, as the registration alert reads it. A phone that goes quiet stays registered until its registration runs out, up to 5 minutes; ARI's endpoint state (qualify every 30 s) would be quicker, and can replace it once the service uses ARI for "call now". A registered ChalkPhone also carries `firmware`: the version in that registration's `User-Agent: ChalkPhone/<version>` (`[0-9A-Za-z._-]{1,40}`), else null (FR-PHN-029) |
 | GET/POST | `/api/contacts` | List, add contacts |
 | PATCH/DELETE | `/api/accounts/{number}` | Set hotline, remove |
 | PUT | `/api/accounts/{number}/enabled` | Turn off or on: `{"enabled": false}` ([tls-and-srtp §5](tls-and-srtp.md#5-disabling-an-account)) |
