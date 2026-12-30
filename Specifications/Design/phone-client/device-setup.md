@@ -87,7 +87,7 @@ Text values may not hold control characters. `wifi_tx_dbm` and `keypad` belong t
 
 ## 5. Installing firmware
 
-*Built, not yet run against a phone ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)): `src/lib/firmware.ts` and the setup page, `PhoneClient/release.py`, and the `firmware` stage of the web image's Dockerfile.*
+*Built. Updating is tested: both phones were updated from the setup page and kept their settings. Not yet tested: installing on a blank board, and retrying after a failed write ([ADR-018](../../Decisions/ADR-018-firmware-from-the-browser.md)): `src/lib/firmware.ts` and the setup page, `PhoneClient/release.py`, and the `firmware` stage of the web image's Dockerfile.*
 
 - **Where the files come from:** the web image's `firmware/<firmware version>/`, built by CI with each release. Its `/firmware/manifest.json` gives the firmware version and the files with their flash offsets, sizes and SHA‑256. The page fetches them from its own server only, and checks each file's size and SHA‑256 before writing anything.
   - **The build:** a `firmware` stage in the web image's Dockerfile, on `espressif/idf:v5.5.5`, never with `secrets.h` or a local `sdkconfig`. `release.py` packs the build and refuses any region but the four below, and any build with a development setting on (bench commands, the insecure TLS check, the heap log, the TLS spike, or a compiled‑in server). The components are pinned to exact versions in `main/idf_component.yml`, and `dependencies.lock` is committed, so a release uses the components the phones were tested with.

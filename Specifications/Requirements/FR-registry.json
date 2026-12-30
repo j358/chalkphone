@@ -1260,7 +1260,7 @@
       "DS-PHN-005"
     ],
     "tests": [],
-    "status": "partial"
+    "status": "implemented"
   },
   "FR-PHN-026": {
     "title": "Setup page shows the phone's and the server's firmware versions; update offered only when the firmware changed; only from the phone's own server",
@@ -1274,7 +1274,7 @@
       "DS-PHN-005"
     ],
     "tests": [],
-    "status": "partial"
+    "status": "implemented"
   },
   "FR-PHN-027": {
     "title": "A failed or interrupted install can be retried; the board is never unrecoverable",
