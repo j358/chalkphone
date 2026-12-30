@@ -27,7 +27,7 @@ A small SIP user agent over UDP (`sip.c`, `sip_msg.c`, `digest.c`, `wifi.c`), wi
 - Transaction retransmits per RFC 3261: T1 500 ms, T2 4 s, give up at 32 s.
 - Failed or unanswered register: backoff from 5 s to 60 s. After a refusal: retry every 60 s.
 - Answers the server's OPTIONS keepalives (Asterisk `qualify_frequency` 30 s).
-- Every request and response carries `User-Agent: ChalkPhone/<firmware version>`, the version `SETUP` reports ([device-setup §5](device-setup.md#5-installing-firmware)). Asterisk keeps the REGISTER's in `ps_contacts.user_agent`, and the management API reads the version from there ([FR-PHN-029](../../Requirements/domain/phone-device.md#7-setup)). *To come: the firmware still sends `ChalkPhone/0.2`.*
+- Every request and response carries `User-Agent: ChalkPhone/<firmware version>`, the version `SETUP` reports ([device-setup §5](device-setup.md#5-installing-firmware)). Asterisk keeps the REGISTER's in `ps_contacts.user_agent`, and the management API reads the version from there ([FR-PHN-029](../../Requirements/domain/phone-device.md#7-setup)). The version keeps only `[0-9A-Za-z._-]`, at most 32 characters, else `unknown`.
 
 Evidence for [FR-PHN-017](../../Requirements/domain/phone-device.md#6-connectivity): 11.5 h overnight (2026‑10‑04), 166 refreshes, no failures, Asterisk showed the phone `Avail` at every 5‑minute check, keepalive round trip median 83 ms.
 

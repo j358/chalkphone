@@ -32,6 +32,7 @@ static const char *TAG = "sip";
 
 /* The built firmware version (ESP-IDF's PROJECT_VER, as the SETUP reply gives it) for User-Agent, kept to
  * [0-9A-Za-z._-] so it can't break the header. */
+// Verifies: DS-PHN-003 (sip-ua) [FR-PHN-029] (User-Agent: ChalkPhone/<firmware version>, as SETUP reports it)
 static const char *fw_version(void)
 {
     static char v[33];
