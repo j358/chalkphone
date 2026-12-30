@@ -8,17 +8,26 @@ import { cn } from '@/lib/utils'
 const SECTIONS = [
   { id: 'start', label: 'Getting started' },
   { id: 'use', label: 'Using the phone' },
+  { id: 'missed', label: 'Missed calls' },
   { id: 'light', label: 'The light' },
+  { id: 'update', label: 'Updating the phone' },
+  { id: 'families', label: 'Calling another family' },
   { id: 'app', label: 'Grown-up’s app' },
   { id: 'trouble', label: 'If something’s wrong' },
 ]
 
 /** The status light, as the firmware drives it (call-controls §5). Swatches are the hues at full brightness. */
-export const LIGHTS: { colour: string; swatch: string; blink?: 'slow' | 'fast'; means: string }[] = [
+export const LIGHTS: { colour: string; swatch: string; blink?: 'slow' | 'fast' | 'gap'; means: string }[] = [
   { colour: 'White, blinking slowly', swatch: '#f4f4f5', blink: 'slow', means: 'Not set up yet. It’s waiting for setup over USB.' },
   { colour: 'Dim red', swatch: '#e02424', means: 'No Wi‑Fi. Also shown for a moment while it starts up.' },
   { colour: 'Amber', swatch: '#f97316', means: 'On Wi‑Fi, connecting to ChalkPhone.' },
   { colour: 'Green', swatch: '#16a34a', means: 'Ready for calls.' },
+  {
+    colour: 'Green, with a short dark blink',
+    swatch: '#16a34a',
+    blink: 'gap',
+    means: 'Ready, with a missed call. Hold the phone button for 1 second to call them back.',
+  },
   {
     colour: 'Magenta',
     swatch: '#d946ef',
@@ -61,7 +70,7 @@ function Faq({ q, children }: { q: string; children: ReactNode }) {
   )
 }
 
-// Verifies: DS-MGT-003 (web-app) [FR-PHN-019] (help: which port is which, setup, use, the light, problems; open without signing in)
+// Verifies: DS-MGT-003 (web-app) [FR-PHN-019] (help: which port is which, setup, use, the light, missed calls, updating, other families, problems; open without signing in)
 export function HelpPage() {
   const { hash } = useLocation()
   // Content renders after the app loads, so jump to a linked section ourselves.
@@ -136,14 +145,15 @@ export function HelpPage() {
         </section>
 
         <section id="use" className="grid scroll-mt-16 items-start gap-5 md:grid-cols-2">
-          <Panel title="Using the phone" footer="Coming later: a hotline, where one press with nothing typed calls a chosen person.">
+          <Panel title="Using the phone">
             <dl className="m-0">
               {(
                 [
                   ['Call someone', <>Type their number or speed dial, then press the handset’s phone button, <Key>✱</Key> or <Key>#</Key>.</>],
                   ['Answer', <>When it rings in the earpiece, press the phone button, <Key>✱</Key> or <Key>#</Key>.</>],
                   ['Hang up', <>Press the same again. A short tone means the other person hung up.</>],
-                  ['Call back', <>Hold the phone button for 1 second to call the last person again.</>],
+                  ['Hotline', <>Press the phone button with nothing typed to call the phone’s hotline. Choose who that is under <b>Hotline</b> on the phone’s page, from the people it may call.</>],
+                  ['Call back', <>Hold the phone button, or <Key>✱</Key>, for 1 second to call the last person again. If the light shows a missed call, this calls them back instead.</>],
                   ['Louder or quieter', <>Press <b>+</b> or <b>−</b> on the handset.</>],
                   ['Start again', <>Typed digits clear by themselves after 30 seconds.</>],
                 ] as [string, ReactNode][]
@@ -171,6 +181,25 @@ export function HelpPage() {
           </Panel>
         </section>
 
+        <section id="missed" className="scroll-mt-16">
+          <Panel title="Missed calls" footer="Calls the phone isn’t allowed to take never count, so a stranger can’t set the light.">
+            <PanelBody>
+              <p className="m-0">
+                When someone who may call the phone rings and nobody answers, the light shows a missed call: <b>green with a short
+                dark blink</b> about every 2 seconds. A call missed while the phone was off or out of Wi‑Fi shows once it reconnects.
+              </p>
+              <p className="m-0">
+                <b>To call them back,</b> hold the phone button, or <Key>✱</Key>, for 1 second. While a missed call shows, this calls
+                the person who rang instead of the last number dialled. A short press still calls the hotline.
+              </p>
+              <p className="m-0">
+                The missed call clears when the phone calls them back, answered or not, when the phone and that person next talk, or
+                after 7 days. Only the latest missed call is kept.
+              </p>
+            </PanelBody>
+          </Panel>
+        </section>
+
         <section id="light" className="scroll-mt-16">
           <Panel title="What the light means" footer="Calls take over the light: it flashes twice a second while ringing or calling out, then stays blue during the call.">
             <ul className="m-0 list-none p-0">
@@ -183,6 +212,7 @@ export function HelpPage() {
                         'size-3.5 shrink-0 rounded-full border border-black/15',
                         l.blink === 'fast' && 'motion-safe:animate-[blink_0.5s_steps(1)_infinite]',
                         l.blink === 'slow' && 'motion-safe:animate-[blink_2s_steps(1)_infinite]',
+                        l.blink === 'gap' && 'motion-safe:animate-[gap_2s_steps(1)_infinite]',
                       )}
                       style={{ background: l.swatch }}
                     />
@@ -192,6 +222,49 @@ export function HelpPage() {
                 </li>
               ))}
             </ul>
+          </Panel>
+        </section>
+
+        <section id="update" className="scroll-mt-16">
+          <Panel title="Updating the phone" footer="You need Chrome or Edge on a computer, and a USB‑C cable that carries data.">
+            <PanelBody>
+              <p className="m-0">
+                The phone’s page in ChalkPhone shows its firmware, and says when an update is available. Update it from the same
+                page you set it up on.
+              </p>
+              <Steps
+                steps={[
+                  ['Plug it into the computer', <>Use the <b>right‑hand port</b>.</>],
+                  ['Set up over USB', <>On the phone’s page choose <b>Set up over USB</b>, then <b>Connect</b> and pick the phone.</>],
+                  ['Update', <>The page shows the phone’s firmware next to the server’s. If they differ, choose <b>Update firmware</b>. The phone keeps its number, Wi‑Fi and settings.</>],
+                  ['Wait', <>Keep the phone plugged in and the page open until it’s done, about a minute. The phone restarts and the light turns green.</>],
+                ]}
+              />
+              <p className="m-0 text-sm text-secondary-foreground">
+                A new board, or a phone that won’t start, needs <b>Install firmware</b> instead, on the same page before you
+                connect. It keeps any settings the phone had.
+              </p>
+            </PanelBody>
+          </Panel>
+        </section>
+
+        <section id="families" className="scroll-mt-16">
+          <Panel title="Calling another family" footer="Each family can change its own side later, on the phone’s allow‑list.">
+            <PanelBody>
+              <p className="m-0">Your child’s phone can call a friend’s ChalkPhone in another family, once both families agree.</p>
+              <Steps
+                steps={[
+                  ['Make a link', <>On your phone’s page, open <b>Share with another family</b>. Choose whether they can call it, it can call them, or both. You can suggest a name for it.</>],
+                  ['Send it', <>Send the link to the other family’s parent yourself, for example by message. It works once, for 7 days.</>],
+                  ['They accept', <>They open it, sign in to their ChalkPhone and choose which of their phones or contacts to link it with.</>],
+                ]}
+              />
+              <p className="m-0 text-sm text-secondary-foreground">
+                They see only that one number and what you allowed. A grown‑up’s mobile can be shared the same way, from its contact
+                page. To stop it, open <b>Links</b>: removing a link stops calls both ways and clears any hotline or speed dial to
+                it. Either family can remove it.
+              </p>
+            </PanelBody>
           </Panel>
         </section>
 
@@ -248,6 +321,22 @@ export function HelpPage() {
               <p className="m-0">
                 A busy or refusal tone means the number isn’t one this phone may call, or the other phone or app isn’t connected.
                 Check who it may call on the phone’s page.
+              </p>
+            </Faq>
+            <Faq q="An update stopped part way">
+              <p className="m-0">
+                Nothing is lost. Choose <b>Install firmware</b> on the setup page and let it finish. If the page can’t reach the
+                phone, unplug it, hold the small <b>BOOT</b> button on its board while plugging it back in, then try again. A shorter
+                cable can help too.
+              </p>
+            </Faq>
+            <Faq q="A share link says it expired or was already used">
+              <p className="m-0">Each link works once, for 7 days. Ask the other family to make a new one.</p>
+            </Faq>
+            <Faq q="The phone is lost or stolen">
+              <p className="m-0">
+                On its page, under <b>Lost or stolen?</b>, choose <b>Turn phone off</b>. It stops calling and being called at once.
+                Its settings stay, so turning it back on needs no setup.
               </p>
             </Faq>
             <Faq q="Nothing happens when the handset is lifted">

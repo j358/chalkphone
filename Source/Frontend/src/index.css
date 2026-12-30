@@ -89,3 +89,10 @@
     opacity: 0.12;
   }
 }
+
+/* The missed-call swatch: on 1.8 s, dark 0.2 s (FR-PHN-028). */
+@keyframes gap {
+  90% {
+    opacity: 0.12;
+  }
+}
